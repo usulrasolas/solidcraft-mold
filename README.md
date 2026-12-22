@@ -129,10 +129,14 @@ than a pour box (for a 60 x 60 x 35 mm part, about 30 ml against hundreds).
 
 - **Silicone thickness**, 3 to 10 mm, is the layer between the part and the mother mold; the
   silicone is a body of its own and its volume gives the **ml and grams to mix**.
-- **Layer built by**: SolidCraft's exact **offset** of the part (smooth), or **stacked outlines**
+- **Layer built by**: SolidCraft's exact **offset** of the part (smooth); **stacked outlines**
   grown from the part's mesh (steps about a grid cell, r/8 and at least 0.3 mm, off the layer; holes
-  through the part are filled), which works on any part. **Automatic** uses the offset unless the part
-  has faces from a mesh or a hollow curve tighter than the layer, where the offset refuses.
+  through the part are filled), which works on any part; or the **simplified prism**: one extruded
+  shadow of the part, grown by the layer thickness, built from a handful of host calls. The prism
+  keeps the layer at the part's widest silhouette and uses more silicone where the part narrows or
+  is hollow (it takes no picked support or insert faces). **Automatic** uses the offset unless the
+  part has faces from a mesh, a hollow curve tighter than the layer, or more than 100 faces (where
+  the kernel's round offset gets slow or refuses), and then uses the stacked outlines.
   **Stacked slabs density** is **standard** (20 slabs) or **high** (32 slabs, finer steps; it costs
   more of the run's 256 host calls and is checked against them, refusing with the fix if too few would
   remain). **Smooth the stacked layer** lofts each band between slab sections resampled at equal

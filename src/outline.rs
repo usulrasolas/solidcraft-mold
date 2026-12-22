@@ -84,6 +84,43 @@ pub fn slabs(mesh: &Mesh, bounds: &Bounds, r: f64, count: usize) -> Vec<Slab> {
         .collect()
 }
 
+/// The part's shadow across (u, v), grown by `r` all round, as its outer outlines: the prism
+/// method's one-piece layer. A cell is occupied when its column meets the part, or is within
+/// `reach` of a column that does; the same grid, reach and trace as [`slabs`], taken over the
+/// whole height at once instead of slab by slab. Holes are filled, and the prism runs from `r`
+/// below the part to `r` above it, so the layer keeps `r` (within a cell) at the widest silhouette
+/// and uses more silicone where the part narrows.
+pub fn prism(mesh: &Mesh, bounds: &Bounds, r: f64) -> Vec<Vec<(f64, f64)>> {
+    let c = cell(bounds, r);
+    let reach = r + 1.2 * c;
+    let (u0, v0) = (bounds.min[0] - reach - c, bounds.min[1] - reach - c);
+    let nx = ((bounds.size(0) + 2.0 * (reach + c)) / c).ceil() as usize + 1;
+    let ny = ((bounds.size(1) + 2.0 * (reach + c)) / c).ceil() as usize + 1;
+    let columns = Columns::new(mesh);
+    let material: Vec<bool> = (0..nx * ny).map(|k| !columns.runs(u0 + ((k / ny) as f64 + 0.5) * c, v0 + ((k % ny) as f64 + 0.5) * c).is_empty()).collect();
+    let steps = (reach / c).floor() as i64;
+    let mut near: Vec<(i64, i64)> = Vec::new();
+    for di in -steps..=steps {
+        for dj in -steps..=steps {
+            if ((di * di + dj * dj) as f64) * c * c <= reach * reach {
+                near.push((di, dj));
+            }
+        }
+    }
+    let mut occupied = vec![false; nx * ny];
+    if material.iter().any(|&m| m) {
+        for i in 0..nx as i64 {
+            for j in 0..ny as i64 {
+                occupied[i as usize * ny + j as usize] = near.iter().any(|&(di, dj)| {
+                    let (a, b) = (i + di, j + dj);
+                    a >= 0 && b >= 0 && (a as usize) < nx && (b as usize) < ny && material[a as usize * ny + b as usize]
+                });
+            }
+        }
+    }
+    trace(&occupied, nx, ny, (u0, v0), c)
+}
+
 /// Smooth sections for a lofted layer: the slabs must each have one loop, star-shaped around the
 /// part's middle, and every loop is sampled at the same `samples` angles round that middle. Gives
 /// (w, loop) from the bottom of the layer to its top: a cap at each end and one section at the
@@ -364,5 +401,42 @@ mod tests {
         let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [10.0, 10.0, 9.0] };
         let s: Vec<Slab> = (0..5).map(|k| Slab { w0: k as f64, w1: k as f64 + 1.0, loops: vec![loop_.clone()] }).collect();
         assert!(smooth_sections(&s, &bounds, 24).is_none());
+    }
+
+    #[test]
+    fn a_box_gives_one_prism_outline_grown_by_the_layer_within_a_cell() {
+        let mesh = cuboid([0.0, 0.0, 0.0], [20.0, 10.0, 6.0]);
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [20.0, 10.0, 6.0] };
+        let r = 3.0;
+        let p = prism(&mesh, &bounds, r);
+        assert_eq!(p.len(), 1);
+        let a = polygon_area(&p[0]);
+        // The box's footprint grown by r, corners square from the grid: (26 x 16) within a cell.
+        assert!(signed_area(&p[0]) > 0.0);
+        assert!((a - 26.0 * 16.0).abs() < 26.0 + 16.0 + 4.0, "area {a}");
+        let (lo, hi) = p[0].iter().fold((f64::INFINITY, f64::NEG_INFINITY), |acc, q| (acc.0.min(q.0), acc.1.max(q.0)));
+        assert!((-r - 1.2..=-r + 0.4).contains(&lo) && (20.0 + r - 0.4..20.0 + r + 1.2).contains(&hi), "u from {lo} to {hi}");
+        // The grown outline never comes closer to the part than a cell inside the layer, at its widest.
+        let (vlo, vhi) = p[0].iter().fold((f64::INFINITY, f64::NEG_INFINITY), |acc, q| (acc.0.min(q.1), acc.1.max(q.1)));
+        assert!(vlo <= -r + 0.4 && vlo >= -r - 1.2 && vhi >= 10.0 + r - 0.4 && vhi <= 10.0 + r + 1.2, "v from {vlo} to {vhi}");
+    }
+
+    #[test]
+    fn a_prism_fills_a_hole_and_keeps_two_parts_apart_apart() {
+        // A frame round a 4 x 4 hole: one outline, the hole filled.
+        let frame = Mesh::merged(&[
+            cuboid([0.0, 0.0, 0.0], [12.0, 4.0, 4.0]),
+            cuboid([0.0, 8.0, 0.0], [12.0, 12.0, 4.0]),
+            cuboid([0.0, 4.0, 0.0], [4.0, 8.0, 4.0]),
+            cuboid([8.0, 4.0, 0.0], [12.0, 8.0, 4.0]),
+        ]);
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [12.0, 12.0, 4.0] };
+        let p = prism(&frame, &bounds, 3.0);
+        assert_eq!(p.len(), 1);
+        // Two parts further apart than twice the reach keep two prism outlines.
+        let apart = Mesh::merged(&[cuboid([0.0, 0.0, 0.0], [5.0, 5.0, 5.0]), cuboid([40.0, 0.0, 0.0], [45.0, 5.0, 5.0])]);
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [45.0, 5.0, 5.0] };
+        let p = prism(&apart, &bounds, 3.0);
+        assert_eq!(p.len(), 2);
     }
 }

@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-mold",
   "name": "MoldCraft",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Molds round a part: injection mold inserts, a casting mold, a silicone pour box, a rigid mother mold with a tight silicone layer, and pour and vent holes cut after the fact.",
   "min_host_version": "0.68.0",
   "updates": {
@@ -1170,7 +1170,7 @@
             "shell_method": {
               "type": "string",
               "title": "Silicone layer built by",
-              "description": "Offset: SolidCraft's smooth offset of the part, which refuses a part made from a mesh or with hollow curves tighter than the layer. Outline: a stack of thin steps grown from the part's mesh, for any part, about a grid cell (r/8, at least 0.3 mm) off the layer. Automatic picks the offset when it will take the part. Curved faces needing solid support use the exact offset method; Outline mode supports flat supported faces.",
+              "description": "Offset: SolidCraft's smooth offset of the part, which refuses a part made from a mesh or with hollow curves tighter than the layer. Outline: a stack of thin steps grown from the part's mesh, for any part, about a grid cell (r/8, at least 0.3 mm) off the layer. Prism: one extruded shadow of the part, grown by the layer, with far fewer host calls; keeps the layer thickness at the widest silhouette and uses more silicone where the part narrows or is hollow. Automatic picks the offset when it will take the part (up to 100 faces, no mesh faces or tight hollow curves), else the outline.",
               "default": "auto",
               "oneOf": [
                 {
@@ -1184,6 +1184,10 @@
                 {
                   "const": "outline",
                   "title": "Stacked outlines"
+                },
+                {
+                  "const": "prism",
+                  "title": "Simplified prism"
                 }
               ],
               "x-solidcraft-section": "Silicone"

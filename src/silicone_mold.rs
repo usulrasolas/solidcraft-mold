@@ -14,6 +14,13 @@
 //! must be a clean solid the kernel can offset. Supported faces may get a different silicone
 //! thickness (`support_offset`, more or less than the layer), a backing insert cut by an oriented
 //! slab parallel to the face, and retention pegs along the face normal, perpendicular to it.
+//!
+//! When the exact offset will not take the part (or the user picks another layer), the layer is
+//! grown from the part's mesh instead: stacked outlines (20 or 32 slabs, optionally lofted smooth)
+//! or the simplified prism (`shell_method: prism`), one extruded shadow of the part grown by the
+//! layer thickness. Automatic uses the exact offset on parts it should take, and the stacked
+//! outlines on mesh faces, tight hollow curves and heavy B-reps (more than
+//! `AUTO_OFFSET_MAX_FACES` faces); the prism is only built when picked.
 
 use crate::casting::{self, flag, num, positive};
 use crate::craft::plugin::types::PluginError;
@@ -58,6 +65,11 @@ const LID_PLATE: f64 = 3.0;
 const LID_LIP: f64 = 2.0;
 /// How far inside an exposed face the silicone's box ends, mm.
 const EXPOSED_HAIR: f64 = 0.01;
+/// The most kernel faces a part may have for Automatic to try the exact offset: heavier B-reps
+/// (a 202-face prism or a 1,286-face pad plate) make the kernel's round offset take minutes or
+/// refuse; Automatic sends them to the stacked outlines instead. Pick Exact offset or Simplified
+/// prism to override.
+const AUTO_OFFSET_MAX_FACES: usize = 100;
 
 /// How the silicone layer is built.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,6 +80,9 @@ pub enum Method {
     Offset,
     /// A stack of thin slabs grown from the part's mesh: any part, but in steps.
     Outline,
+    /// One extruded prism: the part's shadow across the pull, grown by the layer thickness. The
+    /// cheapest layer in host calls, with more silicone where the part narrows.
+    Prism,
 }
 
 /// How a retention peg locks into the silicone.
@@ -351,7 +366,8 @@ impl Options {
             "auto" => Method::Auto,
             "offset" => Method::Offset,
             "outline" => Method::Outline,
-            other => return Err(invalid("shell_method", format!("`{other}` is not auto, offset or outline"))),
+            "prism" => Method::Prism,
+            other => return Err(invalid("shell_method", format!("`{other}` is not auto, offset, outline or prism"))),
         };
         let outline_density = match p.get("outline_density").and_then(Value::as_str).unwrap_or("standard") {
             "standard" => OutlineDensity::Standard,
@@ -506,16 +522,18 @@ impl Options {
 /// Whether SolidCraft's offset will take the part at this layer. A refused command ends the run, so
 /// `Auto` has to look first: a part with faces that are neither planes nor the usual curves (made
 /// from a mesh, say) is sent to the outline method, and so is one with a hollow curve (a hole, an
-/// inside fillet) tighter than the layer, where the offset folds.
+/// inside fillet) tighter than the layer, where the offset folds, and a heavy B-rep with more than
+/// `AUTO_OFFSET_MAX_FACES` faces, where the kernel's round offset grinds or refuses. The prism is
+/// never chosen automatically: it is only built when picked.
 fn offset_will_work(o: &Options, part: &str) -> Result<bool, PluginError> {
     match o.method {
         Method::Offset => return Ok(true),
-        Method::Outline => return Ok(false),
+        Method::Outline | Method::Prism => return Ok(false),
         Method::Auto => {}
     }
     let faces = run("model.faces", json!({"body": part}))?;
     let list = faces["faces"].as_array().cloned().unwrap_or_default();
-    if list.iter().any(|f| f["surface_type"] == "other") {
+    if list.iter().any(|f| f["surface_type"] == "other") || list.len() > AUTO_OFFSET_MAX_FACES {
         return Ok(false);
     }
     let mut probes: Vec<Value> = Vec::new();
@@ -1955,6 +1973,54 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: 
     Ok((first, false))
 }
 
+/// Host calls the prism layer takes for `loops` outlines: a progress step, sketch, line, finish and
+/// extrude each, then the history clean-up (and one join when there are several).
+fn prism_cost(loops: usize) -> usize {
+    5 * loops + 1 + usize::from(loops > 1)
+}
+
+/// The grown part as the simplified prism, for `Method::Prism`: the part's shadow across (u, v),
+/// grown by the layer thickness, extruded from `silicone` below the part to `silicone` above it.
+/// Gives the body and how many outline points it was built from. One piece and a handful of host
+/// calls, whatever the part's faces; refuses up front when the host calls would leave too few for
+/// the rest of the run.
+fn grown_by_prism(o: &Options, f: Frame, bounds: &Bounds, local: &Mesh, tail: usize) -> Result<(String, usize), PluginError> {
+    let loops = outline::prism(local, bounds, o.silicone);
+    let cost = prism_cost(loops.len());
+    if host::calls() + cost + tail > 256 {
+        return Err(PluginError::Unsupported(format!(
+            "the simplified prism layer needs about {cost} host calls, leaving too few of the 256 a run may make for the rest of the mold: turn off features the rest of the mold needs (pegs, doors, keys, lid), or pick fewer pieces"
+        )));
+    }
+    if loops.is_empty() {
+        return Err(PluginError::Unsupported("the part has no material to grow a layer round".into()));
+    }
+    let (w0, w1) = (bounds.min[2] - o.silicone, bounds.max[2] + o.silicone);
+    let mut bodies: Vec<String> = Vec::with_capacity(loops.len());
+    for (k, ring) in loops.iter().enumerate() {
+        step(0.3 + 0.2 * (k + 1) as f32 / loops.len() as f32, "Growing the silicone layer")?;
+        let label = if loops.len() > 1 { format!("Layer prism {}", k + 1) } else { "Layer prism".to_string() };
+        let reply = run("sketch.create", json!({
+            "plane": {"origin": f.world(0.0, 0.0, w0), "x_dir": f.world(1.0, 0.0, 0.0), "y_dir": f.world(0.0, 1.0, 0.0)},
+            "name": label
+        }))?;
+        let id = reply["sketch"].clone();
+        let points: Vec<[f64; 2]> = ring.iter().map(|&(u, v)| [u, v]).collect();
+        run("sketch.line", json!({"points": points, "closed": true}))?;
+        run("sketch.finish", json!({}))?;
+        let made = run("solid.extrude", json!({"sketch": id, "distance": w1 - w0, "operation": "new", "body_name": "Layer"}))?;
+        bodies.push(host::created(&made, "solid.extrude")?);
+    }
+    let first = bodies.first().cloned().ok_or_else(|| PluginError::Unsupported("the part has no material to grow a layer round".into()))?;
+    if bodies.len() > 1 {
+        run("solid.combine", json!({"target": first, "tools": &bodies[1..], "operation": "join", "touching": "one_body"}))?;
+    }
+    // The sketch would clutter the design (and a plugin's sketches can't be hidden).
+    run("body.remove_history", json!({"body": first}))?;
+    let points = loops.iter().map(Vec::len).sum();
+    Ok((first, points))
+}
+
 /// A body's volume, mmÂ³.
 fn volume(body: &str) -> Result<f64, PluginError> {
     let m = run("inspect.measure", json!({"bodies": [body], "summary": true}))?;
@@ -1992,15 +2058,19 @@ fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[
         est += 6 * placed;
     }
     if !by_offset {
-        let count = o.outline_density.slabs();
-        let slabs = outline::slabs(local, bounds, o.silicone, count);
-        let cost = if o.outline_smooth
-            && let Some(sections) = outline::smooth_sections(&slabs, bounds, 96)
-        {
-            4 * sections.len() + (sections.len() - 1) + 2
+        let cost = if o.method == Method::Prism {
+            prism_cost(outline::prism(local, bounds, o.silicone).len())
         } else {
-            let loops: usize = slabs.iter().map(|s| s.loops.len()).sum();
-            4 * loops + count + 2
+            let count = o.outline_density.slabs();
+            let slabs = outline::slabs(local, bounds, o.silicone, count);
+            if o.outline_smooth
+                && let Some(sections) = outline::smooth_sections(&slabs, bounds, 96)
+            {
+                4 * sections.len() + (sections.len() - 1) + 2
+            } else {
+                let loops: usize = slabs.iter().map(|s| s.loops.len()).sum();
+                4 * loops + count + 2
+            }
         };
         est += cost;
     }
@@ -2173,6 +2243,12 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
 
     step(0.3, "Making the mold")?;
     let by_offset = offset_will_work(o, part)?;
+    let by_prism = o.method == Method::Prism;
+    if by_prism && (!o.support.is_empty() || !o.insert_faces.is_empty()) {
+        return Err(PluginError::Unsupported(
+            "the simplified prism layer does not take picked support or insert faces: set Silicone layer built by to Automatic, Exact offset or Stacked outlines, or clear Faces needing solid support and Faces to free with an insert".into(),
+        ));
+    }
     let list: Vec<Value> = if o.support.is_empty() && o.insert_faces.is_empty() {
         Vec::new()
     } else {
@@ -2294,6 +2370,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let silicone;
     let mut notes: Vec<String> = Vec::new();
     let mut outline_smoothed = false;
+    let mut prism_points = 0usize;
     // Temporary face surfaces and tools used by the conformal support path, removed before the
     // run finishes; insert tools already thickened for the thicker-silicone case.
     let mut support_temps: Vec<String> = Vec::new();
@@ -2345,13 +2422,20 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             run("solid.remove", json!({"bodies": [tool]}))?;
             outline_smoothed = smooth;
             g
+        } else if by_prism {
+            let (g, points) = grown_by_prism(o, f, &bounds, &local, tail)?;
+            prism_points = points;
+            g
         } else {
             let (g, smooth) = grown_by_outline(o, f, &local, &bounds, tail)?;
             outline_smoothed = smooth;
             g
         };
-        if o.outline_smooth && !outline_smoothed {
+        if !by_prism && o.outline_smooth && !outline_smoothed {
             notes.push("the outline layer could not be lofted smooth (a slab has several loops, or a loop is not star-shaped around the part's middle): built as steps instead".into());
+        }
+        if by_prism {
+            notes.push("simplified prism layer: grown from the part's shadow across the pull, so it keeps the layer thickness at the widest silhouette and uses more silicone where the part narrows or is hollow".into());
         }
         // Supported flat faces: make the layer over each face a true flat contact plane at the
         // requested support thickness, so the backing insert is a clean prism in full contact with
@@ -3258,12 +3342,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         "extra_mold_pieces": extra_top.iter().chain(extra_bottom.iter()).collect::<Vec<_>>(),
         "exposed_face": o.exposed.map(side_name),
         "floor": o.floor.map(|e| json!({"side": side_name(e), "thickness": r(o.floor_thickness), "fused": true})),
-        "shell_method": if by_offset { "offset" } else { "outline" },
-        "outline": if by_offset { Value::Null } else { json!({
+        "shell_method": if by_offset { "offset" } else if by_prism { "prism" } else { "outline" },
+        "outline": if by_offset || by_prism { Value::Null } else { json!({
             "slabs": o.outline_density.slabs(),
             "density": o.outline_density.label(),
             "smooth": outline_smoothed
         }) },
+        "prism": if by_prism { json!({"points": prism_points}) } else { Value::Null },
         "silicone": {"body": silicone, "layer_mm": o.silicone, "ml": r(ml), "g": (ml * o.density).round(), "mix_g": (ml * o.density * 1.1).ceil()},
         "opens_along": f.axis_name(),
         "parting_plane": {"origin": f.world(r(uc), r(vc), r(parting)).map(r), "normal": f.normal()},
