@@ -1876,12 +1876,10 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: 
     if o.outline_smooth
         && let Some(sections) = outline::smooth_sections(&slabs, bounds, 96)
     {
-        // One two-section loft per band between neighbouring sections, then joined: a simple ruled
-        // loft between close sections, where one loft through all the sections makes a control net
-        // that doubles back on parts with a taper or a sharp change. Each section costs 3 commands
-        // and a progress step; each band one loft, then the join and the history clean-up.
-        let bands = sections.len() - 1;
-        let cost = 4 * sections.len() + bands + 2;
+        // Research prototype (issue #32): one loft through all the sections, instead of one
+        // two-section loft per band joined afterwards. Each section costs 3 commands and a progress
+        // step; one loft, then the history clean-up.
+        let cost = 4 * sections.len() + 2;
         if host::calls() + cost + tail > 256 {
             return Err(PluginError::Unsupported(format!(
                 "the smooth {} outline layer needs about {cost} host calls, leaving too few of the 256 a run may make for the rest of the mold: use standard density, turn smoothing off, or use the exact offset",
@@ -1901,17 +1899,8 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: 
             run("sketch.finish", json!({}))?;
             ids.push(json!({"sketch": id}));
         }
-        let mut bodies: Vec<String> = Vec::with_capacity(bands);
-        for k in 0..bands {
-            let made = run("solid.loft", json!({"sections": [ids[k], ids[k + 1]], "body_name": "Layer band"}))?;
-            bodies.push(host::created(&made, "solid.loft")?);
-        }
-        let Some(first) = bodies.first().cloned() else {
-            return Err(PluginError::Trap("the smooth layer made no band".into()));
-        };
-        if bodies.len() > 1 {
-            run("solid.combine", json!({"target": first, "tools": &bodies[1..], "operation": "join", "touching": "one_body"}))?;
-        }
+        let made = run("solid.loft", json!({"sections": ids, "body_name": "Layer"}))?;
+        let first = host::created(&made, "solid.loft")?;
         // The sections' sketches would clutter the design (and a plugin's sketches can't be hidden).
         run("body.remove_history", json!({"body": first}))?;
         return Ok((first, true));
@@ -1997,7 +1986,7 @@ fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[
         let cost = if o.outline_smooth
             && let Some(sections) = outline::smooth_sections(&slabs, bounds, 96)
         {
-            4 * sections.len() + (sections.len() - 1) + 2
+            4 * sections.len() + 2
         } else {
             let loops: usize = slabs.iter().map(|s| s.loops.len()).sum();
             4 * loops + count + 2
