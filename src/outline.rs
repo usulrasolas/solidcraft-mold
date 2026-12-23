@@ -121,24 +121,28 @@ pub fn prism(mesh: &Mesh, bounds: &Bounds, r: f64) -> Vec<Vec<(f64, f64)>> {
     trace(&occupied, nx, ny, (u0, v0), c)
 }
 
-/// Smooth sections for a lofted layer: the slabs must each have one loop, star-shaped around the
-/// part's middle, and every loop is sampled at the same `samples` angles round that middle. Gives
-/// (w, loop) from the bottom of the layer to its top: a cap at each end and one section at the
-/// middle of each slab. `None` when the slabs cannot be matched point for point (several loops in
-/// a slab, or a loop a ray from the middle meets more than once), so the caller keeps the steps.
+/// Smooth sections for a lofted layer: the slabs must each have one loop, and every loop is
+/// sampled at the same `samples` angles round a centre. Convex loops are sampled round the bounds'
+/// middle as before (one shared centre keeps the points paired from slab to slab). Concave loops
+/// (a sweep corner, tabs, notches) are sampled round their own area centroid, and when that fails
+/// too at equal arc length from the lowest-x vertex: concave shapes no longer rely on the bounds'
+/// middle happening to see them. Gives (w, loop) from the bottom of the layer to its top: a cap at
+/// each end and one section at the middle of each slab. `None` when the slabs cannot be matched
+/// point for point (several loops in a slab), so the caller keeps the steps.
 pub fn smooth_sections(slabs: &[Slab], bounds: &Bounds, samples: usize) -> Option<Vec<(f64, Vec<(f64, f64)>)>> {
     if slabs.len() < 3 || samples < 8 || slabs.iter().any(|s| s.loops.len() != 1) {
         return None;
     }
     let centre = (bounds.mid(0), bounds.mid(1));
-    let mut loops: Vec<Vec<(f64, f64)>> = Vec::with_capacity(slabs.len());
-    for s in slabs {
-        let mut poly = s.loops[0].clone();
-        if signed_area(&poly) < 0.0 {
-            poly.reverse();
-        }
-        loops.push(resample_star(&poly, centre, samples)?);
-    }
+    let concave = slabs.iter().any(|s| is_concave(&oriented(&s.loops[0])));
+    let loops = if !concave {
+        resample_around(slabs, centre, samples)
+            .or_else(|| resample_centroids(slabs, samples))
+            .or_else(|| resample_perimeters(slabs, samples))?
+    } else {
+        resample_centroids(slabs, samples)
+            .or_else(|| resample_perimeters(slabs, samples))?
+    };
     let mut out: Vec<(f64, Vec<(f64, f64)>)> = Vec::with_capacity(slabs.len() + 2);
     out.push((slabs[0].w0, loops[0].clone()));
     for (k, s) in slabs.iter().enumerate() {
@@ -146,6 +150,169 @@ pub fn smooth_sections(slabs: &[Slab], bounds: &Bounds, samples: usize) -> Optio
     }
     out.push((slabs[slabs.len() - 1].w1, loops[loops.len() - 1].clone()));
     Some(out)
+}
+
+/// True when the loop is meaningfully concave: its convex hull is larger than the loop by more
+/// than 3% of the hull's area. Small staircase steps left by the grid trace on a convex part stay
+/// under that, so only real notches, corners and arcs count.
+fn is_concave(poly: &[(f64, f64)]) -> bool {
+    let hull = convex_hull(poly);
+    if hull.len() < 3 {
+        return false;
+    }
+    let hull_area = signed_area(&hull).abs();
+    let area = signed_area(poly).abs();
+    hull_area > 1e-12 && hull_area - area > 0.03 * hull_area
+}
+
+/// Andrew's monotone chain: the convex hull of a set of points, counter-clockwise.
+fn convex_hull(points: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut pts = points.to_vec();
+    pts.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    pts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-12 && (a.1 - b.1).abs() < 1e-12);
+    if pts.len() < 3 {
+        return pts;
+    }
+    let mut lower: Vec<(f64, f64)> = Vec::new();
+    for &p in &pts {
+        while lower.len() >= 2 {
+            let (a, b) = (lower[lower.len() - 2], lower[lower.len() - 1]);
+            if (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0) <= 0.0 {
+                lower.pop();
+            } else {
+                break;
+            }
+        }
+        lower.push(p);
+    }
+    let mut upper: Vec<(f64, f64)> = Vec::new();
+    for &p in pts.iter().rev() {
+        while upper.len() >= 2 {
+            let (a, b) = (upper[upper.len() - 2], upper[upper.len() - 1]);
+            if (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0) <= 0.0 {
+                upper.pop();
+            } else {
+                break;
+            }
+        }
+        upper.push(p);
+    }
+    lower.pop();
+    upper.pop();
+    lower.extend(upper);
+    lower
+}
+
+/// A loop made counter-clockwise.
+fn oriented(ring: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut poly = ring.to_vec();
+    if signed_area(&poly) < 0.0 {
+        poly.reverse();
+    }
+    poly
+}
+
+/// Every slab's single loop resampled around one shared `centre`, or `None` if any ray misses the
+/// loop or meets it more than once.
+fn resample_around(slabs: &[Slab], centre: (f64, f64), samples: usize) -> Option<Vec<Vec<(f64, f64)>>> {
+    let mut out: Vec<Vec<(f64, f64)>> = Vec::with_capacity(slabs.len());
+    for s in slabs {
+        out.push(resample_star(&oriented(&s.loops[0]), centre, samples)?);
+    }
+    Some(out)
+}
+
+/// Every slab's single loop resampled around its own area centroid: for concave loops the part's
+/// middle lies outside of (a sweep corner).
+fn resample_centroids(slabs: &[Slab], samples: usize) -> Option<Vec<Vec<(f64, f64)>>> {
+    let mut out: Vec<Vec<(f64, f64)>> = Vec::with_capacity(slabs.len());
+    for s in slabs {
+        let poly = oriented(&s.loops[0]);
+        let c = area_centroid(&poly)?;
+        out.push(resample_star(&poly, c, samples)?);
+    }
+    Some(out)
+}
+
+/// Every slab's single loop resampled at equal arc length from its lowest-x (then lowest-y) vertex,
+/// counter-clockwise: the last fallback for loops with notches or tabs that no single centre sees
+/// whole. Consecutive loops keep their points in perimeter order.
+fn resample_perimeters(slabs: &[Slab], samples: usize) -> Option<Vec<Vec<(f64, f64)>>> {
+    let mut out: Vec<Vec<(f64, f64)>> = Vec::with_capacity(slabs.len());
+    for s in slabs {
+        let poly = oriented(&s.loops[0]);
+        out.push(resample_loop(&poly, samples, loop_start(&poly))?);
+    }
+    Some(out)
+}
+
+/// Index of the loop vertex with the lowest x, then the lowest y: the same start for every slab
+/// while the outline keeps its left side, so the sections stay paired in perimeter order.
+fn loop_start(poly: &[(f64, f64)]) -> usize {
+    let mut start = 0usize;
+    for k in 1..poly.len() {
+        let (a, b) = (poly[k], poly[start]);
+        if a.0 < b.0 - 1e-12 || ((a.0 - b.0).abs() <= 1e-12 && a.1 < b.1 - 1e-12) {
+            start = k;
+        }
+    }
+    start
+}
+
+/// Samples a closed counter-clockwise loop at `samples` equal arc-length steps from vertex `start`.
+fn resample_loop(poly: &[(f64, f64)], samples: usize, start: usize) -> Option<Vec<(f64, f64)>> {
+    let n = poly.len();
+    if n < 3 || samples < 3 {
+        return None;
+    }
+    let start = start % n;
+    let mut seg: Vec<f64> = Vec::with_capacity(n);
+    let mut per = 0.0;
+    for k in 0..n {
+        let a = poly[(start + k) % n];
+        let b = poly[(start + k + 1) % n];
+        let l = (b.0 - a.0).hypot(b.1 - a.1);
+        seg.push(l);
+        per += l;
+    }
+    if per <= 1e-9 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(samples);
+    let mut k = 0usize;
+    let mut acc = 0.0f64;
+    for j in 0..samples {
+        let target = per * j as f64 / samples as f64;
+        while k + 1 < n && acc + seg[k] < target {
+            acc += seg[k];
+            k += 1;
+        }
+        let a = poly[(start + k) % n];
+        let b = poly[(start + k + 1) % n];
+        let t = if seg[k] > 1e-12 { ((target - acc) / seg[k]).clamp(0.0, 1.0) } else { 0.0 };
+        out.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
+    }
+    Some(out)
+}
+
+/// The area centroid of a counter-clockwise simple polygon; `None` when its area is zero.
+fn area_centroid(poly: &[(f64, f64)]) -> Option<(f64, f64)> {
+    let n = poly.len();
+    let mut a = 0.0;
+    let mut cx = 0.0;
+    let mut cy = 0.0;
+    for k in 0..n {
+        let p = poly[k];
+        let q = poly[(k + 1) % n];
+        let cross = p.0 * q.1 - q.0 * p.1;
+        a += cross;
+        cx += (p.0 + q.0) * cross;
+        cy += (p.1 + q.1) * cross;
+    }
+    if a.abs() < 1e-12 {
+        return None;
+    }
+    Some((cx / (3.0 * a), cy / (3.0 * a)))
 }
 
 fn signed_area(p: &[(f64, f64)]) -> f64 {
@@ -395,12 +562,73 @@ mod tests {
     }
 
     #[test]
-    fn a_loop_not_star_shaped_around_the_middle_has_no_smooth_sections() {
-        // A C-shaped loop: a ray from the middle through the opening meets it twice.
+    fn a_c_shaped_loop_gets_sections_by_perimeter() {
+        // A C-shaped loop: rays from the middle (and round its centroid) meet it twice, so it is
+        // sampled at equal arc length instead.
         let loop_ = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 2.0), (2.0, 2.0), (2.0, 8.0), (10.0, 8.0), (10.0, 10.0), (0.0, 10.0)];
         let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [10.0, 10.0, 9.0] };
         let s: Vec<Slab> = (0..5).map(|k| Slab { w0: k as f64, w1: k as f64 + 1.0, loops: vec![loop_.clone()] }).collect();
-        assert!(smooth_sections(&s, &bounds, 24).is_none());
+        let sec = smooth_sections(&s, &bounds, 24).expect("perimeter sampling gives sections");
+        assert_eq!(sec.len(), s.len() + 2);
+        for (_, ring) in &sec {
+            assert_eq!(ring.len(), 24);
+        }
+    }
+
+    #[test]
+    fn a_concave_loop_off_the_bounds_middle_samples_round_its_own_centroid() {
+        // A sweep-corner-like wedge at the top-right of its bounds, its hypotenuse bowed toward the
+        // corner: the bounds' middle lies outside it, but the loop is star-shaped round its centroid.
+        let loop_ = vec![(-5.0, 10.0), (10.0, 10.0), (10.0, -5.0), (7.0, 0.0), (4.0, 4.0), (0.0, 7.0)];
+        let bounds = Bounds { min: [-5.0, -5.0, 0.0], max: [10.0, 10.0, 4.0] };
+        let mid = (bounds.mid(0), bounds.mid(1));
+        assert!(resample_star(&oriented(&loop_), mid, 16).is_none());
+        let s: Vec<Slab> = (0..4).map(|k| Slab { w0: k as f64, w1: k as f64 + 1.0, loops: vec![loop_.clone()] }).collect();
+        let sec = smooth_sections(&s, &bounds, 24).expect("centroid fallback gives sections");
+        assert_eq!(sec.len(), s.len() + 2);
+        for (_, ring) in &sec {
+            assert_eq!(ring.len(), 24);
+            assert!(signed_area(ring) > 0.0);
+        }
+    }
+
+    #[test]
+    fn a_concave_loop_star_shaped_round_the_middle_still_samples_round_its_centroid() {
+        // An L shape (square minus its top-right 3 x 3 corner): star-shaped round the bounds'
+        // middle (5, 5) and 4.7% under its hull, so it counts as concave and is enforced round its
+        // area centroid (423.5 / 91 = 4.6538).
+        let loop_ = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 7.0), (7.0, 7.0), (7.0, 10.0), (0.0, 10.0)];
+        let bounds = Bounds { min: [0.0, 0.0, 0.0], max: [10.0, 10.0, 4.0] };
+        let mid = (bounds.mid(0), bounds.mid(1));
+        assert!(resample_star(&oriented(&loop_), mid, 16).is_some());
+        assert!(is_concave(&oriented(&loop_)));
+        // A square with a small corner clipped (about 2% under its hull, like grid steps) is not.
+        assert!(!is_concave(&[(0.0, 0.0), (10.0, 0.0), (10.0, 9.0), (9.0, 10.0), (0.0, 10.0)]));
+        let s: Vec<Slab> = (0..4).map(|k| Slab { w0: k as f64, w1: k as f64 + 1.0, loops: vec![loop_.clone()] }).collect();
+        let sec = smooth_sections(&s, &bounds, 24).expect("concave sections");
+        let ring = &sec[2].1;
+        // The +u sample sits on x = 10 at the centroid's y (4.6538), not at the middle's y (5).
+        assert!((ring[0].0 - 10.0).abs() < 1e-6, "ring[0] = {:?}", ring[0]);
+        assert!((ring[0].1 - 423.5 / 91.0).abs() < 1e-6, "ring[0] = {:?}", ring[0]);
+    }
+
+    #[test]
+    fn a_tab_on_the_left_starts_at_its_lowest_left_vertex() {
+        // The perimeter sampling starts every loop at its lowest-x, then lowest-y vertex: a later
+        // tab further left moves the start, which is the known trade-off (see issue #39).
+        let tabbed = vec![
+            (-5.0, 4.0),
+            (0.0, 4.0),
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 10.0),
+            (0.0, 10.0),
+            (0.0, 6.0),
+            (-5.0, 6.0),
+        ];
+        let slabs = vec![Slab { w0: 0.0, w1: 1.0, loops: vec![tabbed.clone()] }];
+        let rings = resample_perimeters(&slabs, 16).expect("perimeter ring");
+        assert!((rings[0][0].0 + 5.0).abs() < 1e-9 && (rings[0][0].1 - 4.0).abs() < 1e-9);
     }
 
     #[test]

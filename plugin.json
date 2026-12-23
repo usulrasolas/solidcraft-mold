@@ -1,7 +1,7 @@
 {
   "id": "solidcraft-mold",
   "name": "MoldCraft",
-  "version": "0.8.2",
+  "version": "0.8.5",
   "description": "Molds round a part: injection mold inserts, a casting mold, a silicone pour box, a rigid mother mold with a tight silicone layer, and pour and vent holes cut after the fact.",
   "min_host_version": "0.68.0",
   "updates": {
@@ -1170,7 +1170,7 @@
             "shell_method": {
               "type": "string",
               "title": "Silicone layer built by",
-              "description": "Offset: SolidCraft's smooth offset of the part, which refuses a part made from a mesh or with hollow curves tighter than the layer. Outline: a stack of thin steps grown from the part's mesh, for any part, about a grid cell (r/8, at least 0.3 mm) off the layer. Prism: one extruded shadow of the part, grown by the layer, with far fewer host calls; keeps the layer thickness at the widest silhouette and uses more silicone where the part narrows or is hollow. Automatic picks the offset when it will take the part (up to 100 faces, no mesh faces or tight hollow curves), else the outline.",
+              "description": "Offset: SolidCraft's smooth offset of the part, which refuses a part made from a mesh or with hollow curves tighter than the layer. Outline: a stack of thin steps grown from the part's mesh, for any part, about a grid cell (r/8, at least 0.3 mm) off the layer. Smooth / loft: the stacked outlines lofted smooth in short runs (about a third of the host calls of a step layer), resampled round the part's middle for convex loops and, for concave loops, round each loop's own centroid or arc length round its perimeter; refuses before editing when a slab's outline has several loops (Stacked outlines gives steps there). Prism: one extruded shadow of the part, grown by the layer, with far fewer host calls; keeps the layer thickness at the widest silhouette and uses more silicone where the part narrows or is hollow. Automatic picks the offset when it will take the part (up to 100 faces, no mesh faces or tight hollow curves), else the outline.",
               "default": "auto",
               "oneOf": [
                 {
@@ -1184,6 +1184,10 @@
                 {
                   "const": "outline",
                   "title": "Stacked outlines"
+                },
+                {
+                  "const": "loft",
+                  "title": "Smooth / loft"
                 },
                 {
                   "const": "prism",
@@ -1212,14 +1216,15 @@
                 "field": "shell_method",
                 "in": [
                   "auto",
-                  "outline"
+                  "outline",
+                  "loft"
                 ]
               }
             },
             "outline_smooth": {
               "type": "boolean",
               "title": "Smooth the stacked layer",
-              "description": "Loft the outline layer through slab sections resampled at equal angles, so the steps become a smooth skin. Falls back to steps when a slab has several loops or is not star-shaped around the middle.",
+              "description": "Loft the outline layer through slab sections in short runs (up to four sections), resampled at equal angles round the part's middle, or round each loop's own centroid or arc length round its perimeter when the loop is concave, so the steps become a smooth skin. Falls back to steps when a slab has several loops.",
               "default": false,
               "x-solidcraft-section": "Silicone",
               "x-solidcraft-visible-when": {
