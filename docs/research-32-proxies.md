@@ -264,3 +264,46 @@ Real fixtures, bands (0.8.1) -> guarded pass 7, with pass-1 single loft in brack
 - Caveat: SMLib's loft check is fail-fast on 0.68.0; "4 sections per run + isolate > 6-cell jumps"
   passed all 20 fixture runs here, but chess-pawn high showed that even 4-gap runs can be refused,
   so 3 gaps is the tested ceiling, not a proof for unseen shapes.
+
+## Pass 3: smooth layers for concave / toothed single-loop parts (Dust Corner)
+
+Test part: `Dust+Corner.3mf` from the user (two mesh bodies: Dust Corner large, 184 triangles,
+60 x 60 x 35 mm, 10,443 mm3; Dust Corner small, 132 triangles, 45 x 45 x 35 mm, 5,940 mm3).
+After `mesh.convert`: standard -> 86 planes (Dust Corner large; 41 ms); reconstruct -> 12 faces
+(1 cone + 11 planes, volume -0.046%; 51 ms).
+
+What the plugin did on Dust Corner large (outline, high, smooth on, r = 4):
+- Auto / exact offset: kernel refuses (standard: "the offset is refused: the body built is not a
+  manifold solid"; reconstruct: round offset "edge tolerance over 1 mm").
+- Outline high + smooth: fell back to steps: `smooth: false`, note "could not be lofted smooth
+  (a slab has several loops, or a loop is not star-shaped around the part's middle)", 194 calls,
+  39.8 s wall, 28.405 ml. Min part-to-mold distance 3.3688 mm.
+- Simplified prism (PR #34): works, 38 calls, 3.1 s, 78.784 ml (+177% silicone over steps).
+- Diagnosis (debug note): every slab has exactly 1 loop, 32/32 slabs fail the star test round the
+  bounds middle, 20/32 fail round their own area centroid (the tabs/notches).
+
+Fix (prototype, `research-32-proxies`): `outline::smooth_sections` now tries, in order:
+1. bounds middle as before (unchanged for every part that already lofted);
+2. each slab's loop round its own **area centroid** (concave corners whose middle is outside);
+3. each loop at **equal arc length** from its lowest-x (then lowest-y) vertex, counter-clockwise
+   (tabs, notches, C-shapes).
+The guarded multi-section loft from pass 2 stays on top. Two unit tests changed/added (C-shaped
+loop now yields sections; concave loop off the middle samples round its centroid).
+
+Dust Corner large results (outline + smooth, top open, r = 4, keys off):
+| setting | before (steps fallback) | now (lofted) |
+|---|---|---|
+| high, standard-converted | 194 calls, 39.8 s, 28.405 ml, smooth false | **182 calls, 23.0 s, 27.997 ml, smooth true** |
+| high, reconstruct-converted | 194 calls, 47.4 s, 28.469 ml, smooth false | **183 calls, 25.2 s, 28.05 ml, smooth true** |
+| standard density, standard-converted | 134 calls, 23.6 s, 29.355 ml, false | 137 calls, 19.1 s, 28.926 ml, true |
+
+Dust Corner small: high + smooth now `smooth: true`, 182 calls, 20.546 ml (standard-converted).
+Distance (`inspect.clearance`): smooth Dust Corner large min 3.4068 mm vs steps 3.3688 mm (nominal
+4 mm; grid cell 0.6 mm - within one cell, slightly better than the steps); no overlaps.
+Snapshots: `shots/dust-smooth-tool-silicone.png`, `shots/dust-smooth-top-tool-silicone.png`.
+
+Limits: slabs with several loops still fall back to steps (multi-loop lofting is not implemented);
+Automatic still picks the exact offset for the converted Dust Corner and the kernel refuses it, so
+pick Stacked outlines (+ Smooth, high) or Simplified prism for such parts.
+A local test build 0.8.4 with PR #34 + guarded multi-loft + this fallback is in
+`S:\SolidCraft\dist-issue32-loft\` (not a PR build).

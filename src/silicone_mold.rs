@@ -2002,7 +2002,8 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: 
     }
     // The slabs' sketches would clutter the design (and a plugin's sketches can't be hidden).
     run("body.remove_history", json!({"body": first}))?;
-    Ok((first, false, String::new()))
+    let diag = if o.outline_smooth { outline::smooth_report(&slabs, bounds, 96) } else { String::new() };
+    Ok((first, false, diag))
 }
 
 /// A body's volume, mmÂ³.
