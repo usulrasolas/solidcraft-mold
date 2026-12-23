@@ -305,5 +305,68 @@ Snapshots: `shots/dust-smooth-tool-silicone.png`, `shots/dust-smooth-top-tool-si
 Limits: slabs with several loops still fall back to steps (multi-loop lofting is not implemented);
 Automatic still picks the exact offset for the converted Dust Corner and the kernel refuses it, so
 pick Stacked outlines (+ Smooth, high) or Simplified prism for such parts.
-A local test build 0.8.4 with PR #34 + guarded multi-loft + this fallback is in
-`S:\SolidCraft\dist-issue32-loft\` (not a PR build).
+A local test build with PR #34 + guarded multi-loft + this fallback was in
+`S:\SolidCraft\dist-issue32-loft\` (now the full 0.8.2 PR #34 build; see pass 4 below).
+
+## Pass 4: multi-agent review fixes folded into PR #34 (final 0.8.2, head 52d4e86)
+
+After the pass-3 build, four parallel review agents (code correctness, tests/verification,
+geometry adversary, docs/PR) and maintainer mkinney's review on PR #34 were checked against
+the build. Reproduced defects and what changed:
+
+- mkinney #1 (thin 21 x 0.2 x 6 fin, 4 mm layer): old centre-column shadow missed the fin,
+  and prism/outline cut 9.36 mm3 into each mold half. `material_runs` now marks the cells
+  every mesh edge passes through (vertical walls keep their whole w span; slanted/horizontal
+  edges keep their per-cell w range), so thin walls/fins are in the material grid. `fin-prism`
+  is 37 calls / 16.03 ml, no overlaps (`out/fix3-clear-fin-prism.json`, `...fin-outline.json`).
+  `outline_smooth` high on the fin now detects the long tongue that appears in one slab and
+  falls back to steps with the note (193 calls / 15.004 ml); `shell_method: loft` refuses
+  before editing with the tolerance message.
+- mkinney #2 (side pour +X with Top open left a 0.7 mm mold roof): `fill_w` now starts the
+  opening at the nominal fill line `part max + silicone`; the block walls still stand 2 mm
+  above the outline extent (`part max + extent(dir.axis) + 2`). On block.sc (30x20x10, r=4,
+  pour_from +X, top open) mold top/bottom classify outside and silicone inside at the old
+  probe point; model total 104113.504 mm3 (no trapped cap).
+- mkinney #4 / grid clearance blocker: near offsets now use distance between cell squares
+  (not centres), REACH_CELLS=1.8 (simplify 0.75 cells + chord 1.0 cell + margin), so whole
+  grid cells contain the full r dilation and simplification+chord cannot cut inside it.
+  Cell size is r/8 (min 0.3 mm), capped at r/3 for large parts and coarsened only if the
+  160k-cell grid limit forces it; a part needing cells > r/2 is refused before edits.
+  Measured `inspect.clearance` part-to-mold minima (r=4 unless noted): block smooth
+  4.0 / 5.096, block steps 4.0 / 5.057, block prism 4.0 / 5.057, wedge smooth 4.0 / 4.0,
+  fin prism 4.0 / 5.035, fin outline 4.0 / 4.993, sweep-corner 4.0 / 5.100, cone (r=5)
+  5.0 / 5.0; no overlaps.
+  Trade-off: conservative whole-cell padding makes the layer thicker than requested (block
+  faces ~5.1 mm at r=4; cone sides ~6.5 mm at r=5), raising volumes vs pass 3 (block smooth
+  std 15.571 ml / high 15.492, wedge 16.981, cone 27.327, sweep-corner 7.895, prism-200
+  prism 45.126, cup prism 66.934). This is documented in README/plugin.json and pinned tests.
+- Geometry adversary (slender box, tab twist, SMLib fail-fast): chord validation now
+  measures penetration into the raw slab loop (CHORD_CELLS=1.0 cell) and rejects rings whose
+  aligned paired jump exceeds 12 cells; `align_rings` rotates each ring to the cyclic shift
+  that best pairs it with the ring below; perimeter fallback tries 96, 192, 384 points with
+  the same validation. A 300x6x10 bar keeps >= r clearance in smooth and prism (unit test);
+  a C-shaped loop with a left tab either aligns within the jump bound or falls back.
+  Vertex-direction sampling was tried and reverted: staircase vertices produced SMLib
+  "nonmonotonic control net" refusals on block/cone/wedge, so only 96 equal-angle / arc-length
+  rings are lofted (SMLib accepted all fixtures again).
+- Code/docs/tests review: loft/prism/budget refusals name the right knob/field (standard
+  density for loft, Simplified prism available, prism takes no picked support/insert faces);
+  grown_by_outline refuses instead of silently stepping when Method::Loft sees a shifted
+  support copy that cannot loft; plugin.json/solidcraft-workshop version back to 0.8.2;
+  README/plugin claim fixed from "about a third of the host calls" to the measured 128 vs
+  133 (std) / 180 vs 193 (high) and prism 37 vs 133 (~a quarter); stale prototype/pass-7
+  comments removed; hull 3% concavity and fallback notes documented.
+  New tests: 10 plugin cases (block-loft defaults/dense/support-thick/over-budget, thin-fin
+  prism/outline fallback/loft refused, block side-pour open, cone prism, prism insert
+  refused) + fixture thin-fin.sc/tools/parts/thin-fin.json; unit tests for clearance (box,
+  slender bar, 305 mm square, thin fin, hull 3% boundary, C-shape centroid failure, tab
+  alignment, coarse-grid refusal). Final: cargo test 66 passed; dialog_check 0 problems;
+  plugin check clean; plugin test --require-cases 187 passed, 0 failed; 10 new/selected
+  cases and plugin check pass under CLI 0.68.0. Zip 300828 bytes, sha256 070BDC91...CDF.
+
+Deferred/limits (tracked in issue #39 and PR notes): #3 separate solids in one body still
+pour/vent only over the first; Auto guard remains heuristic (100 faces / mesh "other" /
+cylinder-sphere radius probes; spline/cone/torus hollow curves and some <=100-face heavy
+B-reps can still hang or refuse); SMLib loft check is fail-fast so guarded runs/validation
+reduce but cannot prove acceptance for unseen shapes; padding makes layers conservative
+(thicker, never thinner).
