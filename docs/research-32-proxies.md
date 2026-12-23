@@ -214,3 +214,53 @@ safe single-loft predicate.
   `waffle-16.sc`, `mesh-*.sc`, `proxy-*.sc`, `reduced-*.sc`).
 - `out/`: `all-results.json`, per-batch `results.json`, `kernel/*.json`, `conv/*.json`, `clear-*.json`.
 - `repo/`: git worktree with branch `research-32-proxies` (single-loft prototype).
+
+## Pass 2: guarded multi-section lofts (pass 7 prototype)
+
+Pass 1 (one loft through all sections) was fast but SMLib's loft check refused it on stepped-block
+(std + high), pawn high and chess-pawn high. Pass 2 splits the smooth sections into runs:
+- a run spans at most **3 section gaps** (4 sections = 3 loft intervals), so 22 sections -> 7 runs
+  and 34 sections -> 11 runs when nothing else splits them;
+- a ring jump above **6 grid cells** between consecutive sections isolates that one gap as its own
+  two-section run (stepped-block's 27.42 mm jump over the boss);
+- each run is one `solid.loft`, then the runs are joined (`touching: one_body`).
+Cost: `4*N + runs + (runs > 1) + 1` host calls (section sketches dominate).
+
+Ring jumps between consecutive sections (max movement of a matching sample point, mm; `out/diag-jumps`):
+block std `[0, 1.41, 0.76, 0.71, 0, ..., 0.71, 0.76, 1.41, 0]`; stepped-block one 27.42 mm jump;
+pawn / chess-pawn: many 1-3.8 mm jumps; prism-200 / waffle-16: at most 2.26 mm.
+
+Variants tried before the final rule (each failed on pawn high and/or chess-pawn high only):
+| variant | result |
+|---|---|
+| limit 0.75 cell (split at every jump above it) | all pass; but pawn/chess-pawn get 16-29 runs (chess-pawn high 216 calls, no saving) |
+| span 8 + isolate jumps > 4 cells | pawn high refused by SMLib loft check |
+| span 4 + isolate jumps > 4 cells | pawn high passes, chess-pawn high refused |
+| at most 8 (or 4) consecutive active jumps, > half cell | pawn high passes; chess-pawn high refused (`Bad Gap 0.00048 mm`, non-monotonic control net) |
+| **span 3 + isolate jumps > 6 cells (final)** | **all 20 runs pass: 10 fixtures x std/high, 0.68.0 re-check on 6 rows identical** |
+
+Real fixtures, bands (0.8.1) -> guarded pass 7, with pass-1 single loft in brackets where it passed
+(calls / wall / silicone ml; CLI 0.69.1, `top: open`, `silicone_wall: 4`, `keys: false`):
+
+| fixture | std + smooth | high + smooth |
+|---|---|---|
+| block | 142 / 7.7 s / 13.346 -> **128 / 4.2 s / 13.369** (121 / 3.4 s / 13.354) | 202 / 9.8 s / 13.278 -> **180 / 5.0 s / 13.283** (169 / 4.4 s / 13.280) |
+| cup | 142 / 9.0 s / 59.446 -> **128 / 8.8 s / 59.480** (121 / 5.9 s / 59.452) | 202 / 12.7 s / 59.323 -> **180 / 9.3 s / 59.343** (169 / 7.5 s / 59.329) |
+| stepped-block | 142 / 7.4 s / 39.322 -> **130 / 5.9 s / 39.369** (refused) | 202 / 9.2 s / 37.948 -> **182 / 6.9 s / 37.959** (refused) |
+| pawn | 142 / 21.0 s / 21.239 -> **128 / 17.4 s / 21.330** (121 / 10.5 s / 21.266) | 202 / 36.1 s / 20.606 -> **180 / 23.7 s / 20.655** (refused) |
+| chess-pawn | 160 / 29.2 s / 23.076 -> **148 / 20.3 s / 23.184** (139 / 13.3 s / 23.13) | 220 / 45.8 s / 22.233 -> **199 / 34.0 s / 22.282** (refused) |
+| prism-200 | 142 / 12.7 s / 38.324 -> **128 / 10.0 s / 38.336** (121 / 5.6 s / 38.327) | 202 / 17.6 s / 38.252 -> **180 / 12.9 s / 38.270** (169 / 7.2 s / 38.255) |
+| waffle-16 | 142 / 9.5 s / 84.725 -> **128 / 6.4 s / 84.888** (121 / 5.8 s / 84.686) | 202 / 11.7 s / 84.248 -> **180 / 7.0 s / 84.157** (169 / 6.4 s / 84.25) |
+| wedge, tube, waffle-8 | fallback to steps unchanged (133 / 157 / 133; 193 / 217 / 193) | unchanged |
+
+- Savings: 14 calls (std) / 22 calls (high) - 10% of the run - and 12-34% less wall than bands;
+  silicone within +0.5% of bands (pawn std 21.239 -> 21.330, chess-pawn std +0.47%; straight parts +0.01-0.2%).
+- Distance (`inspect.clearance`, r = 4): block std 3.9601 / 3.9601 (same as bands), waffle-16 std
+  3.9246 / 3.9612 and high 3.8449 / 3.8494, pawn high 3.9551 / 4.0000; no overlaps anywhere
+  (`out/clear-*-v7.json`).
+- Straight/constant-shape parts (block, cup, prism-200, waffle-16) get essentially the pass-1 gain
+  (121/169 vs 128/180 calls; 3.4-7.0 s vs 4.2-9.3 s wall); curved profiles (pawn, chess-pawn) keep
+  short runs and save less (128 -> 121 calls on pawn std; high 180 vs 199-220).
+- Caveat: SMLib's loft check is fail-fast on 0.68.0; "4 sections per run + isolate > 6-cell jumps"
+  passed all 20 fixture runs here, but chess-pawn high showed that even 4-gap runs can be refused,
+  so 3 gaps is the tested ceiling, not a proof for unseen shapes.

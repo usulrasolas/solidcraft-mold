@@ -1,4 +1,4 @@
-﻿//! The silicone mold: a rigid mother mold that hugs the part with a layer of silicone between
+//! The silicone mold: a rigid mother mold that hugs the part with a layer of silicone between
 //! them, so a flexible mold takes a fraction of the silicone a pour box does.
 //!
 //! 1. read the part and find the parting plane (the casting mold's choices);
@@ -1870,25 +1870,77 @@ fn outline_tail_reserve(o: &Options, support_geom: &[SupportGeom], placed: usize
 /// the part's middle, joined (only when every slab has one star-shaped loop; otherwise the steps
 /// are kept). Stepped: each slab extruded and joined, at standard or high density. Refuses up
 /// front when the host calls it needs would leave too few for the rest of the run.
-fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: usize) -> Result<(String, bool), PluginError> {
+/// Research prototype helper (issue #32), pass 7: split the smooth sections into runs for
+/// multi-section lofts. A run spans at most `max_span` section gaps (3: four sections per loft);
+/// a jump above 6 cells isolates that one gap as its own two-section run. Runs share their boundary
+/// section. Gives the runs, the biggest jump and its 1-based section index, and all jumps.
+fn smooth_runs(sections: &[(f64, Vec<(f64, f64)>)], cell: f64, max_span: usize) -> (Vec<(usize, usize)>, f64, usize, Vec<f64>) {
+    let n = sections.len();
+    let mut jumps: Vec<f64> = Vec::with_capacity(n - 1);
+    for k in 0..n - 1 {
+        let mut far: f64 = 0.0;
+        for (p, q) in sections[k].1.iter().zip(&sections[k + 1].1) {
+            far = far.max((q.0 - p.0).hypot(q.1 - p.1));
+        }
+        jumps.push(far);
+    }
+    let (mut at, mut biggest) = (0usize, 0.0f64);
+    for (k, &d) in jumps.iter().enumerate() {
+        if d > biggest {
+            (at, biggest) = (k, d);
+        }
+    }
+    let big = 6.0 * cell;
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut s = 0usize;
+    while s < n - 1 {
+        if jumps[s] > big {
+            runs.push((s, s + 1));
+            s += 1;
+            continue;
+        }
+        let mut e = (s + max_span.max(1)).min(n - 1);
+        for k in (s + 1)..e {
+            if jumps[k] > big {
+                e = k;
+                break;
+            }
+        }
+        runs.push((s, e));
+        s = e;
+    }
+    (runs, biggest, at + 1, jumps)
+}
+
+/// The host calls the guarded multi-section loft takes: four per section, one per run, one join
+/// when there are several runs, and the history clean-up.
+fn smooth_runs_cost(sections: usize, runs: usize) -> usize {
+    4 * sections + runs + usize::from(runs > 1) + 1
+}
+
+fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: usize) -> Result<(String, bool, String), PluginError> {
     let count = o.outline_density.slabs();
     let slabs = outline::slabs(local, bounds, o.silicone, count);
     if o.outline_smooth
         && let Some(sections) = outline::smooth_sections(&slabs, bounds, 96)
     {
-        // Research prototype (issue #32): one loft through all the sections, instead of one
-        // two-section loft per band joined afterwards. Each section costs 3 commands and a progress
-        // step; one loft, then the history clean-up.
-        let cost = 4 * sections.len() + 2;
+        // Research prototype (issue #32), pass 7: guarded multi-section lofts. A run spans at most
+        // three section gaps (four sections); a ring jump above 6 cells isolates that gap as its
+        // own two-section run. Each run is one loft, then the runs are joined. The note reports the
+        // runs and jumps for the bench.
+        let n = sections.len();
+        let cell = outline::cell(bounds, o.silicone);
+        let (runs, biggest, at, jumps) = smooth_runs(&sections, cell, 3);
+        let cost = smooth_runs_cost(n, runs.len());
         if host::calls() + cost + tail > 256 {
             return Err(PluginError::Unsupported(format!(
                 "the smooth {} outline layer needs about {cost} host calls, leaving too few of the 256 a run may make for the rest of the mold: use standard density, turn smoothing off, or use the exact offset",
                 o.outline_density.label()
             )));
         }
-        let mut ids: Vec<Value> = Vec::with_capacity(sections.len());
+        let mut ids: Vec<Value> = Vec::with_capacity(n);
         for (k, (w, ring)) in sections.iter().enumerate() {
-            step(0.3 + 0.2 * k as f32 / sections.len() as f32, "Growing the silicone layer")?;
+            step(0.3 + 0.2 * k as f32 / n as f32, "Growing the silicone layer")?;
             let reply = run("sketch.create", json!({
                 "plane": {"origin": f.world(0.0, 0.0, *w), "x_dir": f.world(1.0, 0.0, 0.0), "y_dir": f.world(0.0, 1.0, 0.0)},
                 "name": format!("Layer section {}", k + 1)
@@ -1899,11 +1951,20 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: 
             run("sketch.finish", json!({}))?;
             ids.push(json!({"sketch": id}));
         }
-        let made = run("solid.loft", json!({"sections": ids, "body_name": "Layer"}))?;
-        let first = host::created(&made, "solid.loft")?;
+        let mut bands: Vec<String> = Vec::with_capacity(runs.len());
+        for &(a, b) in &runs {
+            let made = run("solid.loft", json!({"sections": &ids[a..=b], "body_name": "Layer"}))?;
+            bands.push(host::created(&made, "solid.loft")?);
+        }
+        let first = bands.first().cloned().ok_or_else(|| PluginError::Trap("the smooth layer made no band".into()))?;
+        if bands.len() > 1 {
+            run("solid.combine", json!({"target": first, "tools": &bands[1..], "operation": "join", "touching": "one_body"}))?;
+        }
         // The sections' sketches would clutter the design (and a plugin's sketches can't be hidden).
         run("body.remove_history", json!({"body": first}))?;
-        return Ok((first, true));
+        let js: Vec<String> = jumps.iter().map(|j| format!("{:.2}", j)).collect();
+        let note = format!("loft bench: runs={} sections={} span=3 max_jump={:.2} at={} edges={:?} jumps=[{}]", runs.len(), n, biggest, at, runs, js.join(","));
+        return Ok((first, true, note));
     }
     let loops: usize = slabs.iter().map(|s| s.loops.len()).sum();
     let cost = 4 * loops + count + 2;
@@ -1941,7 +2002,7 @@ fn grown_by_outline(o: &Options, f: Frame, local: &Mesh, bounds: &Bounds, tail: 
     }
     // The slabs' sketches would clutter the design (and a plugin's sketches can't be hidden).
     run("body.remove_history", json!({"body": first}))?;
-    Ok((first, false))
+    Ok((first, false, String::new()))
 }
 
 /// A body's volume, mmÂ³.
@@ -1986,7 +2047,9 @@ fn estimate_run_calls(o: &Options, support_geom: &[SupportGeom], support_idx: &[
         let cost = if o.outline_smooth
             && let Some(sections) = outline::smooth_sections(&slabs, bounds, 96)
         {
-            4 * sections.len() + 2
+            let cell = outline::cell(bounds, o.silicone);
+            let (runs, _, _, _) = smooth_runs(&sections, cell, 3);
+            smooth_runs_cost(sections.len(), runs.len())
         } else {
             let loops: usize = slabs.iter().map(|s| s.loops.len()).sum();
             4 * loops + count + 2
@@ -2316,7 +2379,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         combine_merge(&silicone, json!({"target": silicone, "tools": [part], "operation": "cut", "keep_tools": true}))?;
     } else {
         let tail = outline_tail_reserve(o, &support_geom, insert_idx.len());
-        let grown = if thickness_changes {
+        let (grown, loft_note) = if thickness_changes {
             if support_idx.len() >= list.len() {
                 return Err(invalid("support_faces", "leave some faces unpicked: those get the full layer"));
             }
@@ -2330,15 +2393,18 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             let tloc = tmesh.local(f);
             let (ta, tb) = (f.local(tmin), f.local(tmax));
             let tbounds = Bounds { min: [0, 1, 2].map(|i| ta[i].min(tb[i])), max: [0, 1, 2].map(|i| ta[i].max(tb[i])) };
-            let (g, smooth) = grown_by_outline(o, f, &tloc, &tbounds, tail)?;
+            let (g, smooth, note) = grown_by_outline(o, f, &tloc, &tbounds, tail)?;
             run("solid.remove", json!({"bodies": [tool]}))?;
             outline_smoothed = smooth;
-            g
+            (g, note)
         } else {
-            let (g, smooth) = grown_by_outline(o, f, &local, &bounds, tail)?;
+            let (g, smooth, note) = grown_by_outline(o, f, &local, &bounds, tail)?;
             outline_smoothed = smooth;
-            g
+            (g, note)
         };
+        if !loft_note.is_empty() {
+            notes.push(loft_note);
+        }
         if o.outline_smooth && !outline_smoothed {
             notes.push("the outline layer could not be lofted smooth (a slab has several loops, or a loop is not star-shaped around the part's middle): built as steps instead".into());
         }
