@@ -386,7 +386,8 @@ In order of use for the work:
 3. **A base for the Modular Box**, which has no bottom today.
 4. **A seal in the Shell Mold's flange.**
 5. **The printer's size in the tools that make big pieces**, starting with Casting Mold, and then splitting them.
-6. **Shell Mold's second way to grow a part**, which would end its raw errors, and mesh parts in every tool. Both are in #98.
+6. **Shell Mold's second way to grow a part**, and mesh parts in every tool. Between them they
+   fix 7 of the 9 test parts that end Shell Mold in a raw error. Both are in #98.
 7. **Doors for Casting Mold and Shell Mold.** The biggest job here, and the one that lets them make the most new parts.
 8. **A rod for the Round Mold's drain hole.**
 
