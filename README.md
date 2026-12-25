@@ -26,6 +26,8 @@ sand core), beside **Check the part first**; the Plugins tab and the Plugins men
 - **Shell mold**: a thin two-part shell for cold rotocasting hollow parts, with how much resin to
   pour in.
 - **Check the part first**: whether the part can be molded at all, with the free Moldability plugin.
+- **Bolts & base**: lugs to bolt a finished mold's halves together, a base plate it sits in and bolts to,
+  with a sealing ridge, and holes for rods.
 - **Round mold**: a printed, bolted mold for a round part poured through one open face (a concrete
   bowl or planter): a jacket in sectors and a plate with the plug, each piece sized to your printer.
 - **Print check**: whether the finished pieces fit your 3D printer, and how to lay each one.
@@ -840,6 +842,29 @@ to forget them.
 
 What could follow it: [the plan](docs/mold-base-plan.md).
 
+## Bolts & base
+
+For a finished mold in two halves, from **Silicone Mold** or **Casting Mold**. **Bolts & Base** (the
+`bolts-base` entry, under **Plastic & resin molds**) adds to it:
+
+- **Bolts** across the parting: pairs of lugs on two opposite sides, where the wall behind them is whole.
+  Their backs slope at 45°, so each half still prints with its parting face up, with room for a washer
+  and a socket.
+- **Base plates**, on one end or both. The mold sits in a rim and bolts down, with the bolt heads sunk into the
+  base. Where the silicone comes out at that side, a ridge on the base fits a groove cut in the mold: put a
+  thin bead of plasticine or sealant in it. Take both ends for a mold you turn over: one to pour the
+  silicone on, one to cast on.
+- **Holes for rods**, when you pick the part: one in line with each plain round hole straight through it,
+  through the mold, the silicone and the base. A rod holds the part in place while the silicone cures, and
+  forms the hole in the casting.
+
+Leave **Mold pieces** empty to take `Mold top` and `Mold bottom` with their doors and inserts, and
+`Silicone`. Add any pour holes and vents first, and lay the halves out for printing afterwards: they have to
+be closed. The reply gives the bolts' and rods' numbers and lengths. Run it once per mold.
+
+The base, its ridge and the rods are ideas from
+[Mould Maker](https://github.com/Mechmoth/solidcraft-mould-maker) by Mot.
+
 ## Round mold
 
 For parts that are round about one axis and poured through one open face: bowls, planters and rings in
@@ -904,8 +929,8 @@ From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 `solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box`,
 `solidcraft-mold.modular-box`, `solidcraft-mold.silicone-mold`, `solidcraft-mold.mold-ports`,
 `solidcraft-mold.sand-frames`, `solidcraft-mold.sand-core`, `solidcraft-mold.shell-mold`,
-`solidcraft-mold.mold-base`, `solidcraft-mold.round-mold`, `solidcraft-mold.print-check` and
-`solidcraft-mold.check-part`; their fields are in `plugin.json`.
+`solidcraft-mold.mold-base`, `solidcraft-mold.round-mold`, `solidcraft-mold.bolts-base`,
+`solidcraft-mold.print-check` and `solidcraft-mold.check-part`; their fields are in `plugin.json`.
 
 **Your first mold?** [What we wish we had known](docs/first-mold.md): short tips from real tries with silicone,
 sand casting and small injection molds. [Example parts](docs/examples.md): one for each kind of mold,
@@ -946,6 +971,10 @@ with the settings and the numbers to expect.
   going in the wrong way.
 - The sand core adds no shrink allowance: scale the part first if the metal needs one. It makes no
   sprue, gates or risers, and does not check the core's strength.
+- Bolts & base needs a mold whose outside is square to the axes, in two halves that meet on one flat
+  parting; its pieces must be under 16,384 triangles. A low mold may have no room for bolts to the base
+  beside those across the parting: the rim holds it then, and the reply says so. The base doesn't fill
+  an open top down to the silicone.
 - The round mold is cut from one round block, so a part that flares out gets a thick jacket at its narrow
   end. It adds no draft or shrink allowance, doesn't check that the wall holds the weight of the pour, and
   has no core pins for side holes. The plate isn't cut into rings, so a very big one can still be too

@@ -308,6 +308,17 @@ def round_mold():
     return i
 
 
+def bolts_base():
+    # A closed mold on its base plate, with a lug pair (blue) across the parting and its bolt.
+    i = Icon("Bolts and base", 2.7, 32, 27)
+    i.box(-2, -2, -9, 16, 16, 1.8)                              # the base
+    i.box(0, 0, -7.2, 12, 5.8, 10)                              # the back half
+    i.box(0, 6.2, -7.2, 12, 5.8, 10)                            # the front half
+    i.box(12, 3.6, -3.6, 3.4, 2.2, 3.6, faces=(A1, A2, A3))     # the lugs
+    i.box(12, 6.2, -3.6, 3.4, 2.2, 3.6, faces=(A1, A2, A3))
+    return i
+
+
 def support_shell():
     # An open-top cradle with a foot flange, holding the cured silicone (blue) in its pocket;
     # the rim has two round finger notches.
@@ -366,7 +377,7 @@ def main():
     for name, make in (("injection-mold", injection), ("casting-mold", casting), ("silicone-box", silicone), ("modular-box", modular), ("mold-ports", mold_ports),
                          ("blow-mold", blow_mold), ("vacuum-form", vacuum_form), ("sand-frames", sand_frames), ("sand-core", sand_core), ("shell-mold", shell),
                          ("color-amounts", color_amounts), ("support-shell", support_shell), ("check-part", check_part),
-                         ("mold-base", mold_base), ("print-check", print_check), ("round-mold", round_mold)):
+                         ("mold-base", mold_base), ("print-check", print_check), ("round-mold", round_mold), ("bolts-base", bolts_base)):
         with open(os.path.join(out, name + ".svg"), "w") as f:
             f.write(make().svg())
 

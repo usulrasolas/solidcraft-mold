@@ -470,9 +470,10 @@ pub struct Options {
 }
 
 /// The hole a bolt goes through easily, mm (ISO 273, medium).
-fn clearance(bolt: f64) -> f64 {
+pub fn clearance(bolt: f64) -> f64 {
     match bolt {
         b if b == 0.0 => 0.0,
+        b if b < 4.0 => 3.4,
         b if b < 5.0 => 4.5,
         b if b < 6.0 => 5.5,
         b if b < 8.0 => 6.6,
@@ -535,7 +536,7 @@ impl Options {
 }
 
 /// The bolt to buy for `grip` mm of flanges: room for two washers and a nut, to the next 5 mm.
-fn bolt_length(grip: f64, bolt: f64) -> f64 {
+pub fn bolt_length(grip: f64, bolt: f64) -> f64 {
     ((grip + 0.5 * bolt + 0.8 * bolt + 2.0) / 5.0).ceil() * 5.0
 }
 

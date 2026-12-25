@@ -4911,6 +4911,184 @@
         ]
       },
       {
+        "name": "bolts-base",
+        "effect": "edit",
+        "input_schema": {
+          "x-solidcraft-icon": "assets/icons/bolts-base.svg",
+          "type": "object",
+          "description": "For a finished mold in two halves (Silicone Mold, Casting Mold): lugs to bolt the halves together, a base plate the mold sits in and bolts to, and holes for rods.",
+          "x-solidcraft-field-order": "declared",
+          "x-solidcraft-sections": "collapsible",
+          "x-solidcraft-submit-label": "Add",
+          "properties": {
+            "bodies": {
+              "type": "array",
+              "title": "Mold pieces",
+              "description": "The two halves, closed, with their doors and inserts. Left empty: Mold top and Mold bottom, and the doors and inserts beside them.",
+              "maxItems": 16,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Mold"
+            },
+            "silicone": {
+              "type": "array",
+              "title": "Silicone",
+              "description": "For the sealing ridge and the rod holes. Left empty with no mold pieces picked: the body named Silicone.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Mold"
+            },
+            "part": {
+              "type": "array",
+              "title": "Part, for rods",
+              "description": "Makes holes for a rod in line with each plain round hole straight through the part. Left empty: no rods.",
+              "maxItems": 1,
+              "x-solidcraft-selection": {
+                "version": 1,
+                "accept": [
+                  "body"
+                ]
+              },
+              "x-solidcraft-section": "Mold"
+            },
+            "bolt": {
+              "type": "string",
+              "title": "Bolts",
+              "default": "M4",
+              "oneOf": [
+                {
+                  "const": "M3",
+                  "title": "M3"
+                },
+                {
+                  "const": "M4",
+                  "title": "M4"
+                },
+                {
+                  "const": "M5",
+                  "title": "M5"
+                },
+                {
+                  "const": "M6",
+                  "title": "M6"
+                },
+                {
+                  "const": "none",
+                  "title": "None (clamps)"
+                }
+              ],
+              "x-solidcraft-section": "Bolts"
+            },
+            "bolts_per_side": {
+              "type": "integer",
+              "title": "Bolts along each side",
+              "description": "Of the parting; 0 to go by its length.",
+              "default": 0,
+              "minimum": 0,
+              "maximum": 8,
+              "x-solidcraft-section": "Bolts"
+            },
+            "bases": {
+              "type": "string",
+              "title": "Base plates",
+              "description": "Both ends: one to pour the silicone on, and one to cast on with the mold turned over.",
+              "default": "one",
+              "oneOf": [
+                {
+                  "const": "none",
+                  "title": "None"
+                },
+                {
+                  "const": "one",
+                  "title": "One"
+                },
+                {
+                  "const": "both",
+                  "title": "Both ends"
+                }
+              ],
+              "x-solidcraft-section": "Base"
+            },
+            "base_side": {
+              "type": "string",
+              "title": "Base under",
+              "description": "The side of the mold that is open, or that it stands on.",
+              "default": "-Z",
+              "oneOf": [
+                {
+                  "const": "-Z",
+                  "title": "Bottom (-Z)"
+                },
+                {
+                  "const": "+Z",
+                  "title": "Top (+Z)"
+                },
+                {
+                  "const": "-X",
+                  "title": "Left (-X)"
+                },
+                {
+                  "const": "+X",
+                  "title": "Right (+X)"
+                },
+                {
+                  "const": "-Y",
+                  "title": "Front (-Y)"
+                },
+                {
+                  "const": "+Y",
+                  "title": "Back (+Y)"
+                }
+              ],
+              "x-solidcraft-section": "Base"
+            },
+            "base_thickness": {
+              "type": "number",
+              "title": "Base thickness",
+              "description": "The bolt heads sink into it.",
+              "default": 10,
+              "minimum": 2,
+              "maximum": 60,
+              "unit": "mm",
+              "x-solidcraft-section": "Base"
+            },
+            "rim_height": {
+              "type": "number",
+              "title": "Rim height",
+              "description": "Round the mold's foot.",
+              "default": 6,
+              "minimum": 2,
+              "maximum": 30,
+              "unit": "mm",
+              "x-solidcraft-section": "Base"
+            },
+            "seal": {
+              "type": "boolean",
+              "title": "Sealing ridge",
+              "description": "Where the silicone comes out at the base: a ridge on the base, and a groove for it cut in the mold.",
+              "default": true,
+              "x-solidcraft-section": "Base"
+            }
+          }
+        },
+        "slots": [
+          {
+            "kind": "ribbon",
+            "name": "Mold",
+            "label": "Bolts & Base"
+          }
+        ]
+      },
+      {
         "name": "print-check",
         "effect": "read",
         "input_schema": {
@@ -4996,6 +5174,7 @@
           "silicone-box",
           "modular-box",
           "mold-ports",
+          "bolts-base",
           "support-shell",
           "shell-mold",
           "color-amounts",
