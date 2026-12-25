@@ -715,9 +715,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         .map(|(body, sealed, side)| Ok((host::rename(&body, &format!("Mold base plate {}", side.name()))?, sealed, side)))
         .collect::<Result<_, PluginError>>()?;
     let made: Vec<&str> = halves.iter().map(|&h| picked[h].as_str()).chain(bases.iter().map(|b| b.0.as_str())).collect();
-    for ((_, _, shells), name) in host::boxes_and_shells(&made)?.iter().zip(&made) {
-        if *shells != 1 {
-            return Err(PluginError::Trap(format!("`{name}` came out in {shells} shells")));
+    // A half may have come with a cavity closed inside it, which is a shell of its own.
+    let shells = |m: &Value, name: &str| m["bodies"].as_array().into_iter().flatten().find(|b| b["name"] == *name).and_then(|b| b["kernel"]["shells"].as_u64());
+    let after = run("inspect.measure", json!({"bodies": made}))?;
+    for name in &made {
+        let (had, has) = (shells(&measured, name).unwrap_or(1), shells(&after, name).unwrap_or(0));
+        if has == 0 || has > had {
+            return Err(PluginError::Trap(format!("`{name}` came out in {has} shells, from {had}")));
         }
     }
     if !bases.is_empty() {
@@ -739,7 +743,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         notes.push(format!("{} of the part's holes got no rod: only plain round holes of 2 mm or more, straight through along X, Y or Z, at most {MOST_RODS}", rod_list.1));
     }
     if crossed > 0 {
-        notes.push(format!("{crossed} of the part's holes got no rod: it would come out across a pour hole, a vent or a door. Move that opening, or fill the hole with silicone"));
+        notes.push(format!("{crossed} of the part's holes got no rod: it would come out across a pour hole, a vent or a door. Move that opening, or leave that hole to the mold"));
     }
     let sunk = o.thick - o.bolt - 0.5;
     let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });

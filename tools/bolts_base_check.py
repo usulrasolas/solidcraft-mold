@@ -18,13 +18,14 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument("--cli", default="solidcraft-cli")
     a.add_argument("--bolt", type=float, default=4.5, help="the bolt holes' diameter")
+    a.add_argument("--halves", default="Mold top,Mold bottom", help="the two halves' names, a comma between")
     a.add_argument("designs", nargs="+")
     o = a.parse_args()
     bad = 0
     for design in o.designs:
         found = run(o.cli, design, [{"command": "inspect.measure", "params": {}}])[0]["bodies"]
         box = {b["name"]: b["bbox"] for b in found}
-        halves = [n for n in ("Mold top", "Mold bottom") if n in box]
+        halves = [n for n in o.halves.split(",") if n in box]
         bases = [n for n in box if n.startswith("Mold base plate")]
         if len(halves) != 2:
             sys.exit(f"{design}: no two halves: {list(box)}")

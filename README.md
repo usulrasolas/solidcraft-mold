@@ -862,6 +862,9 @@ Leave **Mold pieces** empty to take `Mold top` and `Mold bottom` with their door
 `Silicone`. Add any pour holes and vents first, and lay the halves out for printing afterwards: they have to
 be closed. The reply gives the bolts' and rods' numbers and lengths. Run it once per mold.
 
+It works on more than silicone molds: a casting mold with a thinner wall or steel core pins, a pour box split in
+two, a sand core's box. [Where else they fit](docs/reusable-features.md) goes through every tool.
+
 The base, its ridge and the rods are ideas from
 [Mould Maker](https://github.com/Mechmoth/solidcraft-mould-maker) by Mot.
 
