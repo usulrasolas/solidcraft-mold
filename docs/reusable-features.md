@@ -128,6 +128,30 @@ Split in two, it has nothing to hold its halves together: until now you tape or 
 - **Sand Frames** are cut from boards, so printed lugs don't suit them. Metal can lift the cope: clamp or
   weight it, as that tool says. **Needs code: a bottom board** cut to the drag's size.
 
+## What Silicone Mold has that other tools could use
+
+Silicone Mold has the most features of any tool here. These are the ones that aren't about silicone. None of the uses
+below exists yet, except where it says so.
+
+| Feature | What it does there | Where else it would help |
+|---|---|---|
+| Doors and loose inserts | A separate piece where a half would lock on the part | **Casting Mold** and **Shell Mold**, which only report the undercut |
+| Secondary parting | A second plane cuts the halves into more pieces | **Casting Mold**, and any mold too big for the printer |
+| Exposed face, floor and open top | One side of the part left open, with a floor under it if you like | **Casting Mold**, for tiles and plaques poured open. Round Mold does this for round parts |
+| Lid that fits the opening | Closes an open mold after the pour | **Silicone Box** |
+| Stacked outlines | Grows a part that SolidCraft's own offset refuses | **Shell Mold**, which stops with a raw error on such parts |
+| Pour from any side | Six sides, whichever way the mold opens | **Casting Mold**. Pour & Vents does it today, on a finished mold |
+| Picked pour and vent points | A hole where you click | **Casting Mold**. Pour & Vents does it today |
+| Keys left out where they won't fit | Checks for solid wall before it places each key | Any tool with keys, once it has doors or ports near them |
+| Finger notch | A bite in the edge, to lift a tight piece out | **Bolts & Base**'s plates, **Round Mold**'s plate |
+| Notes on separate pieces | Names each piece that no pour hole or vent reaches | **Casting Mold**, for a part that cuts its cavity in two |
+
+Pegs, backing inserts and the changes in silicone thickness are for silicone only.
+
+Casting Mold has one to give back: it is the only tool that takes a **mesh** as the part.
+
+The functions behind these, and every other module's, are listed and marked in #98.
+
 ## For the code: what to reuse
 
 The functions in the first table make no host calls and have unit tests.
@@ -153,6 +177,16 @@ These make host calls and are private to their file for now:
 | `bolts_base::band` | A ridge or a groove round a rectangle, 3 calls | A round or free outline needs a version of its own |
 | `round_mold::split` | A body in an even number of sectors, one call a piece | Make it public; the planes must share an axis |
 
+The three new tools also copy some code that MoldCraft had. Fold these in when #98 settles which version stays:
+
+| New code | Does the job of |
+|---|---|
+| `printbed::hull` | `outline::convex_hull`, `modular::hull` |
+| `round_mold::Seat` | `pourbox::Frame3` |
+| `bolts_base::flat_at`, and the sum in `printbed::rests` | Each other |
+| `round_mold::whole` | The loose-piece checks in `injection` and `vacuum` |
+| `bolts_base::join` and `cut` | `host::cut`, and a join beside it |
+
 Two rules that cost time to find, for anyone building on these:
 
 - **Make the holes and flanges before the splits.** One drilled block, then cut, needs no copy, pattern or join a
@@ -171,7 +205,7 @@ In order of use for the work:
 4. **The printer's size in the tools that make big pieces**, starting with Casting Mold, and then splitting them.
 5. **A rod for the Round Mold's drain hole.**
 
-Related issues: #8 (one guided tool, whose job sheet wants the bolt, rod and print lists), #20 (splitting
+Related issues: #98 (one tested version of each shared method), #8 (one guided tool, whose job sheet wants the bolt, rod and print lists), #20 (splitting
 `silicone_mold.rs`: put shared code in files of its own), #92 (keep test designs readable by 0.68.0).
 
 ## Keeping this page true
