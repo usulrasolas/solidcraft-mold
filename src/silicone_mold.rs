@@ -1662,6 +1662,54 @@ fn cut_piece(mold: &str, lumps: &mut bool, lo: [f64; 3], hi: [f64; 3], gap: f64,
     cut_piece_with(mold, lumps, &boxed, gap, name)
 }
 
+/// Points in an undercut and on its way out along an axis (0, 1, 2) to `end`, in the frame's coordinates:
+/// three layers in the undercut and three past it, the last of them just inside `end`. What lies behind
+/// the undercut is left out: a piece that frees it doesn't take that along.
+fn way_out_points(undercut: &Bounds, axis: usize, end: f64) -> Vec<[f64; 3]> {
+    let (lo, hi) = (undercut.min[axis], undercut.max[axis]);
+    // From the undercut's own edge on the way out.
+    let edge = if end > (lo + hi) / 2.0 { hi } else { lo };
+    let mut along: Vec<f64> = [1.0, 3.0, 5.0].iter().map(|k| lo + (hi - lo) * k / 6.0).collect();
+    if (end - edge).abs() > 0.1 {
+        along.extend([0.3, 0.65, 0.95].iter().map(|k| edge + (end - edge) * k));
+    }
+    // An odd number, so that one is in the middle: past the silicone, only a thin core may be left there.
+    let across = |i: usize| (0..5).map(move |k| undercut.min[i] + (undercut.max[i] - undercut.min[i]) * (f64::from(k) + 0.5) / 5.0);
+    let (i, j) = ((axis + 1) % 3, (axis + 2) % 3);
+    let mut points = Vec::new();
+    for &a in &along {
+        for b in across(i) {
+            for c in across(j) {
+                let mut p = [0.0; 3];
+                (p[axis], p[i], p[j]) = (a, b, c);
+                points.push(p);
+            }
+        }
+    }
+    points
+}
+
+/// The middles of the tallest gaps in an undercut's columns (each its place and the heights it traps), the last
+/// places the silicone fills: at most 100, spread over the columns nearly as tall as the tallest. An undercut
+/// of several holes has the middle of its bounds in none of them.
+fn deepest_points(columns: &[((f64, f64), f64, f64)]) -> Vec<[f64; 3]> {
+    let most = columns.iter().map(|c| c.2 - c.1).fold(0.0, f64::max);
+    let tall: Vec<_> = columns.iter().filter(|c| c.2 - c.1 >= 0.95 * most).collect();
+    let n = tall.len().min(100);
+    (0..n).map(|k| tall[(2 * k + 1) * tall.len() / (2 * n)]).map(|&((u, v), w0, w1)| [u, v, (w0 + w1) / 2.0]).collect()
+}
+
+/// Whether any of `half` is in an undercut (its bounds and its columns) or on its way out to `end`. Where only
+/// silicone gets in, and the way out is an open or exposed side, there is nothing for a door or a loose insert
+/// to be made of.
+fn mold_in_the_way(half: &str, f: Frame, undercut: &Bounds, columns: &[((f64, f64), f64, f64)], axis: usize, end: f64) -> Result<bool, PluginError> {
+    let mut points = way_out_points(undercut, axis, end);
+    points.extend(deepest_points(columns));
+    let points: Vec<[f64; 3]> = points.into_iter().map(|p| f.world(p[0], p[1], p[2])).collect();
+    let reply = run("inspect.classify_points", json!({"body": half, "points": points}))?;
+    Ok(reply["results"].as_array().into_iter().flatten().any(|x| x["class"] == "inside"))
+}
+
 /// A world box as a box in the frame's coordinates.
 fn local_box(f: Frame, lo: [f64; 3], hi: [f64; 3]) -> Bounds {
     let (a, b) = (f.local(lo), f.local(hi));
@@ -2954,11 +3002,11 @@ fn door_regions(o: &Options, survey: &Survey, undercuts: &[plan::Undercut], inse
     Some((locked, regions))
 }
 
-/// Host calls the door loop takes: its step, then a door or loose insert is a box, a copy, an
+/// Host calls the door loop takes: its step, then a door or loose insert is a look for mold there, a box, a copy, an
 /// intersection and a cut (each with a join if it splits), a rename and a colour. A place that
 /// nothing can free gets none.
 fn door_calls(doors: Option<usize>) -> Calls {
-    doors.map_or(sure(0), |n| sure(1) + maybe(8) * n)
+    doors.map_or(sure(0), |n| sure(1) + maybe(9) * n)
 }
 
 /// Host calls the pour side takes: the picked points' sketches (one read each, for the pour point
@@ -5133,9 +5181,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let tol = 1e-3 * survey.grid.bounds.size(2).max(1.0);
         let cell = (survey.grid.bounds.size(0) / survey.grid.n as f64, survey.grid.bounds.size(1) / survey.grid.n as f64);
         let reach = (0.02 * survey.grid.bounds.size(2)).max(0.5);
+        let no_piece_needed = |near: [f64; 3]| format!("no door for the undercut near {near:?}: only silicone gets into it, with no rigid mold there or on its way out");
         for t in regions {
             let b = &t.bounds;
             let near = f.world(b.mid(0), b.mid(1), b.mid(2)).map(plan::round);
+            let columns: Vec<_> = t.members.iter().map(|&m| (survey.grid.column(locked[m].0.column), locked[m].1, locked[m].2)).collect();
             let travel = |w: &Way| if w.sign > 0.0 { blk.max[w.axis] - b.max[w.axis] } else { b.min[w.axis] - blk.min[w.axis] };
             let Some(way) = free_ways(&local, b, tol).into_iter().min_by(|x, y| travel(x).total_cmp(&travel(y))) else {
                 // No way out sideways: a loose insert that comes out through the parting plane, if
@@ -5161,6 +5211,10 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 let (p, q) = (f.world(lo[0], lo[1], lo[2]), f.world(hi[0], hi[1], hi[2]));
                 let (wl, wh) = ([0, 1, 2].map(|i| p[i].min(q[i])), [0, 1, 2].map(|i| p[i].max(q[i])));
                 let half = if t.top { &top } else { bottom.as_ref().unwrap_or(&top) };
+                if !mold_in_the_way(half, f, b, &columns, 2, parting)? {
+                    notes.push(no_piece_needed(near));
+                    continue;
+                }
                 let piece = cut_piece(half, &mut mold_lumps, wl, wh, o.door_gap, "Loose insert")?;
                 let piece = host::rename(&piece, &format!("Insert {}", door_list.len() + 1))?;
                 host::colour(&piece, INSERT_COLOUR)?;
@@ -5174,6 +5228,11 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
                 }
                 continue;
             };
+            let half = if t.top { &top } else { bottom.as_ref().unwrap_or(&top) };
+            if !mold_in_the_way(half, f, b, &columns, way.axis, if way.sign > 0.0 { blk.max[way.axis] } else { blk.min[way.axis] })? {
+                notes.push(no_piece_needed(near));
+                continue;
+            }
             // The door's box: the region and the silicone layer round it, out through the wall.
             let (a, c) = (way.axis, 1 - way.axis);
             let across = if c == 0 { cell.0 } else { cell.1 } / 2.0 + extent_uv;
@@ -5190,7 +5249,6 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
             }
             let (p, q) = (f.world(lo[0], lo[1], lo[2]), f.world(hi[0], hi[1], hi[2]));
             let boxed = host::block([0, 1, 2].map(|i| p[i].min(q[i])), [0, 1, 2].map(|i| p[i].max(q[i])), "Door box")?;
-            let half = if t.top { &top } else { bottom.as_ref().unwrap_or(&top) };
             let door = host::copy(half, "Door")?;
             combine_merge(&door, json!({"target": door, "tools": [boxed], "operation": "intersect", "keep_tools": true}))?;
             combine_merge(half, json!({"target": half, "tools": [boxed], "operation": "cut", "offset": o.door_gap}))?;
@@ -6380,6 +6438,49 @@ mod tests {
     }
 
     #[test]
+    fn a_way_out_is_looked_at_from_the_undercut_to_the_molds_outside() {
+        // A hole 6 x 6 along u from 0 to 60, in a mold from -17 to 77.
+        let hole = Bounds { min: [0.0, 5.0, 12.0], max: [60.0, 11.0, 18.0] };
+        let inside = |p: &[f64; 3], lo: f64, hi: f64| p[0] > lo && p[0] < hi && p[1] > 5.0 && p[1] < 11.0 && p[2] > 12.0 && p[2] < 18.0;
+        let points = way_out_points(&hole, 0, 77.0);
+        assert!(points.len() <= 150 && points.iter().all(|p| inside(p, 0.0, 77.0)));
+        // Both the hole and a wall 10 thick at the outside get several looks, however long the hole.
+        assert!(points.iter().filter(|p| p[0] < 60.0).count() >= 75);
+        assert!(points.iter().filter(|p| p[0] > 67.0).count() >= 36);
+        // A core of 1 mm that is left in the middle.
+        assert!(points.iter().filter(|p| (p[1] - 8.0).hypot(p[2] - 15.0) < 0.5).count() == 6);
+        // The other way, and where the undercut opens on the mold's own outside.
+        assert!(way_out_points(&hole, 0, -17.0).iter().all(|p| inside(p, -17.0, 60.0)));
+        assert!(way_out_points(&hole, 0, 60.0).iter().all(|p| inside(p, 0.0, 60.0)));
+        // Never behind the undercut: what is there does not come out with a door.
+        assert!(way_out_points(&hole, 0, 77.0).iter().all(|p| p[0] > 0.0));
+    }
+
+    #[test]
+    fn the_middles_of_an_undercuts_holes_are_looked_at() {
+        // Two round holes of 12 along u, 30 apart, in columns 0.6 wide: the middle of both is in the part.
+        let hole = |v0: f64, d: f64| {
+            let cells = (d / 0.6) as i32;
+            (0..60).flat_map(move |i| {
+                (0..cells).map(move |j| {
+                    let y = (f64::from(j) + 0.5) * d / f64::from(cells) - d / 2.0;
+                    let h = (d * d / 4.0 - y * y).sqrt();
+                    ((f64::from(i), v0 + y), 40.0 - h, 40.0 + h)
+                })
+            })
+        };
+        let both: Vec<_> = hole(0.0, 12.0).chain(hole(30.0, 12.0)).collect();
+        let points = deepest_points(&both);
+        assert_eq!(points.len(), 100);
+        // Past 5 mm of silicone a core of 2 mm is left in each.
+        for v in [0.0, 30.0] {
+            assert!(points.iter().any(|p| (p[1] - v).hypot(p[2] - 40.0) < 0.9), "{v}");
+        }
+        assert_eq!(deepest_points(&both[..3]).len(), 1);
+        assert!(deepest_points(&[]).is_empty());
+    }
+
+    #[test]
     fn doors_are_charged_for_the_places_that_lock_and_only_with_doors_on() {
         // An I-beam on its foot, parted half way up: the mold locks in the gap at each side of the web.
         let mesh = Mesh::merged(&[
@@ -6400,14 +6501,14 @@ mod tests {
         assert_eq!(count(json!({"max_pieces": 4}), 1), Some(1));
         assert_eq!(count(json!({"max_pieces": 4}), 2), None);
         assert_eq!(count(json!({"max_pieces": 8, "doors": false}), 0), None);
-        assert_eq!((door_calls(None), door_calls(Some(0)), door_calls(Some(all))), (sure(0), sure(1), sure(1) + maybe(16)));
+        assert_eq!((door_calls(None), door_calls(Some(0)), door_calls(Some(all))), (sure(0), sure(1), sure(1) + maybe(18)));
         // Both budgets carry them.
         let o = Options::read(&json!({"max_pieces": 8})).unwrap();
         let bounds = Bounds { min: [0.0; 3], max: [60.0, 40.0, 40.0] };
         let with = |doors: Option<usize>| RunCuts { support_geom: &[], placed: 0, doors, probed: 0, by_offset: true };
         let estimate = |doors| estimate_run_calls(&o, &with(doors), 9, &mesh, &bounds).unwrap().0.most;
-        assert_eq!(estimate(Some(all)) - estimate(None), 17);
-        assert_eq!(outline_tail_reserve(&o, &with(Some(all))).most - outline_tail_reserve(&o, &with(None)).most, 17);
+        assert_eq!(estimate(Some(all)) - estimate(None), 19);
+        assert_eq!(outline_tail_reserve(&o, &with(Some(all))).most - outline_tail_reserve(&o, &with(None)).most, 19);
     }
 
     #[test]
