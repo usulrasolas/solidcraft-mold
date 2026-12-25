@@ -26,6 +26,7 @@ sand core), beside **Check the part first**; the Plugins tab and the Plugins men
 - **Shell mold**: a thin two-part shell for cold rotocasting hollow parts, with how much resin to
   pour in.
 - **Check the part first**: whether the part can be molded at all, with the free Moldability plugin.
+- **Print check**: whether the finished pieces fit your 3D printer, and how to lay each one.
 
 ![The two halves of a casting mold laid out for printing](docs/halves.png)
 
@@ -837,6 +838,21 @@ to forget them.
 
 What could follow it: [the plan](docs/mold-base-plan.md).
 
+## Print check
+
+A check, not a mold: **Print Check** (the `print-check` entry, under **Plastic & resin molds**) says whether the
+pieces you made fit your 3D printer. Pick the pieces, give the printer's width, depth and height,
+and how much to keep clear at the edges of the bed (2 mm at first, for a skirt or a brim). The
+printer starts at 220 x 220 x 250 mm: set your own. It changes nothing in the design.
+
+For each piece the reply gives its size and the first of these that fits: as modeled, turned on the
+bed (with the angle, so a long piece can go corner to corner), or on its side (with the side to put
+down). A flat side comes first; a piece that fits only on a round one is marked as needing supports.
+A piece that doesn't fit says by how many mm.
+
+The idea of trying the turns and then the sides is from
+[Mould Maker](https://github.com/Mechmoth/solidcraft-mould-maker) by Mot.
+
 ## Example: a sand casting set
 
 ![The mold opened, with every piece labeled: cope and drag, core, casting, pattern halves and core box](docs/pipe-spool-set.png)
@@ -858,7 +874,8 @@ From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 `solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box`,
 `solidcraft-mold.modular-box`, `solidcraft-mold.silicone-mold`, `solidcraft-mold.mold-ports`,
 `solidcraft-mold.sand-frames`, `solidcraft-mold.sand-core`, `solidcraft-mold.shell-mold`,
-`solidcraft-mold.mold-base` and `solidcraft-mold.check-part`; their fields are in `plugin.json`.
+`solidcraft-mold.mold-base`, `solidcraft-mold.print-check` and `solidcraft-mold.check-part`; their
+fields are in `plugin.json`.
 
 **Your first mold?** [What we wish we had known](docs/first-mold.md): short tips from real tries with silicone,
 sand casting and small injection molds. [Example parts](docs/examples.md): one for each kind of mold,
@@ -899,6 +916,9 @@ with the settings and the numbers to expect.
   going in the wrong way.
 - The sand core adds no shrink allowance: scale the part first if the metal needs one. It makes no
   sprue, gates or risers, and does not check the core's strength.
+- Print check looks at the size only, not at overhangs or how the slicer places supports, and takes
+  the bed as a rectangle. It doesn't try leaning a piece on an edge. A piece with more than 16,384
+  faces is checked by its outer box, so turning it aslant is not tried; the reply says so.
 - The shot numbers are estimates: the clamp force uses the pressure you give, not a flow
   simulation.
 - Only the casting mold and the silicone mold make a mesh into a solid. For the other tools, run

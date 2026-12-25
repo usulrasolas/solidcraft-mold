@@ -326,6 +326,19 @@ fn placement(component: u64) -> Result<[[f64; 4]; 3], PluginError> {
     serde_json::from_value(reply["placement"]["world"]["matrix"].clone()).map_err(|_| lost())
 }
 
+/// [`placement`] from a full `component.list`, which gives every move from a component into its
+/// parent (four rows: where X, Y and Z go, then the move). For an entry that only reads: SolidCraft
+/// doesn't let one run `occurrence.properties`.
+pub fn placement_in(list: &Value, component: u64) -> Option<[[f64; 4]; 3]> {
+    let mut whole = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
+    for id in path_to(list, component)?.into_iter().rev() {
+        let placed = list["components"].as_array()?.iter().flat_map(|c| c["occurrences"].as_array().into_iter().flatten()).find(|o| o["id"] == id)?;
+        let t: [[f64; 4]; 4] = serde_json::from_value(placed["transform"].clone()).ok()?;
+        whole = [0, 1, 2].map(|r| [0, 1, 2, 3].map(|c| (0..3).map(|k| t[k][r] * whole[k][c]).sum::<f64>() + if c == 3 { t[3][r] } else { 0.0 }));
+    }
+    Some(whole)
+}
+
 /// The coarsest mesh [`part_mesh`] asks for, mm, before [`coarser`].
 const COARSEST: f64 = 0.6;
 
@@ -339,6 +352,17 @@ pub fn mesh_sag(size: f64) -> f64 {
     COARSEST * coarser(size)
 }
 
+/// The tolerance [`part_mesh`] asks for, mm: how far a curved face of a part with this many faces and
+/// of this size can stand off its triangles.
+pub fn mesh_tolerance(faces: u64, size: f64) -> f64 {
+    (match faces {
+        0..=60 => 0.05,
+        61..=250 => 0.12,
+        251..=800 => 0.3,
+        _ => COARSEST,
+    }) * coarser(size)
+}
+
 /// The part's triangles in world coordinates. The mesh comes in the body's component's own
 /// coordinates, so for a part in a component SolidCraft is asked how that is turned and moved: its
 /// box can't tell (half a turn keeps the size), nor can a copy (it is made in the active component,
@@ -347,6 +371,16 @@ pub fn mesh_sag(size: f64) -> f64 {
 /// A refused command ends a plugin's run, so the mesh's fineness is chosen up front, by how many
 /// faces the part has, to stay under the transfer limit (16384 triangles).
 pub fn part_mesh(part: &str, min: [f64; 3], max: [f64; 3]) -> Result<Mesh, PluginError> {
+    part_mesh_by(part, min, max, placement)
+}
+
+/// [`part_mesh`], with where a component stands from `placement`.
+pub fn part_mesh_by(
+    part: &str,
+    min: [f64; 3],
+    max: [f64; 3],
+    placement: impl FnOnce(u64) -> Result<[[f64; 4]; 3], PluginError>,
+) -> Result<Mesh, PluginError> {
     let measured = run("inspect.measure", json!({"bodies": [part], "summary": true}))?;
     let detail = Detail::measured(&measured);
     let faces = detail.faces;
@@ -359,12 +393,7 @@ pub fn part_mesh(part: &str, min: [f64; 3], max: [f64; 3]) -> Result<Mesh, Plugi
         )));
     }
     let size = (0..3).map(|i| max[i] - min[i]).fold(0.0f64, f64::max);
-    let tolerance = (match faces {
-        0..=60 => 0.05,
-        61..=250 => 0.12,
-        251..=800 => 0.3,
-        _ => COARSEST,
-    }) * coarser(size);
+    let tolerance = mesh_tolerance(faces, size);
     SAG.with(|c| c.set(c.get().max(tolerance)));
     let m = run("model.mesh", json!({"body": part, "tolerance": tolerance}))?;
     let mut mesh = Mesh::from_reply(&m).ok_or_else(|| PluginError::Trap(format!("model.mesh gave no triangles for `{part}`")))?;
@@ -506,6 +535,21 @@ mod tests {
         // A reply that goes round in a circle ends too.
         let round = json!({"components": [{"id": 1, "occurrences": [{"id": 2, "parent": 1}]}]});
         assert_eq!(path_to(&round, 1), None);
+    }
+
+    #[test]
+    fn a_component_in_a_component_is_placed_by_both_moves() {
+        // The inner one a quarter turn about Z then 10 along X; the outer one 5 along Z and a
+        // quarter turn about X.
+        let list = json!({"components": [
+            {"id": 0, "occurrences": []},
+            {"id": 1, "occurrences": [{"id": 2, "parent": 0, "transform": [[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 5, 1]]}]},
+            {"id": 3, "occurrences": [{"id": 4, "parent": 1, "transform": [[0, 1, 0, 0], [-1, 0, 0, 0], [0, 0, 1, 0], [10, 0, 0, 1]]}]}
+        ]});
+        // (1, 2, 3) goes to (-2, 1, 3) + (10, 0, 0) = (8, 1, 3), then to (8, -3, 1) + (0, 0, 5).
+        let at = placement_in(&list, 3).unwrap().map(|r| r[0] + 2.0 * r[1] + 3.0 * r[2] + r[3]);
+        assert_eq!(at, [8.0, -3.0, 6.0]);
+        assert_eq!(placement_in(&list, 9), None);
     }
 
     #[test]
