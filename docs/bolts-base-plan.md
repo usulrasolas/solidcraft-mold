@@ -19,7 +19,7 @@ square to the axes.
   close the mold's faces, not the lugs'.
 - **A base plate** on one end or both: a rim round the mold's foot, ears bolted to lugs on the halves with the
   heads sunk, and a ridge into a groove in the mold where the silicone comes out at that side.
-- **Holes for rods** in line with the part's plain round through holes, unless one would break into a pour
+- **Holes for rods** in line with the part's plain round through holes, one for holes as wide in one line, unless one would break into a pour
   hole, vent or door.
 
 ## Left for later

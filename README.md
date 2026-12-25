@@ -849,13 +849,14 @@ For a finished mold in two halves, from **Silicone Mold** or **Casting Mold**. *
 
 - **Bolts** across the parting: pairs of lugs on two opposite sides, where the wall behind them is whole.
   Their backs slope at 45°, so each half still prints with its parting face up, with room for a washer
-  and a socket.
+  and a socket. A half has to be as thick as a lug beside the parting (6 mm for M4), clear of the base's rim: on
+  one that is thinner the run is refused, and the message says how low the rim has to be or which bolt fits.
 - **Base plates**, on one end or both. The mold sits in a rim and bolts down, with the bolt heads sunk into the
-  base. Where the silicone comes out at that side, a ridge on the base fits a groove cut in the mold: put a
-  thin bead of plasticine or sealant in it. Take both ends for a mold you turn over: one to pour the
+  base. Where the silicone comes out at that side, a ridge on the base fits a groove cut in the mold,
+  and in any door or insert that comes down to the base: put a thin bead of plasticine or sealant in it. Take both ends for a mold you turn over: one to pour the
   silicone on, one to cast on.
 - **Holes for rods**, when you pick the part: one in line with each plain round hole straight through it,
-  through the mold, the silicone and the base. A rod holds the part in place while the silicone cures, and
+  through the mold, the silicone and the base. Holes as wide in one line share a rod. A rod holds the part in place while the silicone cures, and
   forms the hole in the casting.
 
 Leave **Mold pieces** empty to take `Mold top` and `Mold bottom` with their doors and inserts, and

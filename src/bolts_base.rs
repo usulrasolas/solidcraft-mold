@@ -206,6 +206,32 @@ impl Lug {
     }
 }
 
+/// Why a half with `room` left beside the parting is too thin for a lug, and what to do: `deep` is all of it, and
+/// `rim` the height of the base's rim when that is what takes the rest.
+fn too_thin(half: &str, deep: f64, room: f64, rim: Option<f64>, bolt: f64) -> String {
+    let thick = Lug::new(bolt).thick;
+    let mut ways = Vec::new();
+    // A lower rim that still holds the mold in its place.
+    let lower = ((deep - 1.0 - thick) * 10.0 + 1e-6).floor() / 10.0;
+    if rim.is_some() && lower >= 2.0 {
+        ways.push(format!("make the rim {lower} mm high or lower"));
+    }
+    if let Some(b) = [5.0, 4.0, 3.0].into_iter().find(|&b| b < bolt && Lug::new(b).thick <= room) {
+        ways.push(format!("choose M{b} bolts"));
+    }
+    if rim.is_some() && deep >= thick {
+        ways.push("put the base on another side".into());
+    }
+    ways.push("choose no bolts and clamp the halves".into());
+    format!(
+        "`{half}` is {} mm thick from the parting{}, and a lug for M{bolt} takes {} mm: {}",
+        round(deep),
+        rim.map_or(String::new(), |r| format!(", {} mm of it beside the base's rim", round(r + 1.0))),
+        round(thick),
+        ways.join(", or ")
+    )
+}
+
 /// How many bolts along a side.
 fn per_side(length: f64, lug: &Lug, asked: usize) -> usize {
     match asked {
@@ -241,19 +267,42 @@ pub struct Rod {
     pub d: f64,
 }
 
-/// The rods for the part's holes from `inspect.holes`, and how many holes get none: blind, slanted,
-/// stepped, or under 2 mm.
+impl Rod {
+    /// How far apart the middles of two rods along the same axis are.
+    fn apart(&self, other: &Rod) -> f64 {
+        let (i, j) = ((self.axis + 1) % 3, (self.axis + 2) % 3);
+        (self.at[i] - other.at[i]).hypot(self.at[j] - other.at[j])
+    }
+    /// Whether one rod goes through both: the holes are in line and as wide.
+    fn same(&self, other: &Rod) -> bool {
+        self.axis == other.axis && self.apart(other) < 0.05 && (self.d - other.d).abs() < 0.05
+    }
+    /// Whether the rods would run into each other: they go through the whole mold.
+    fn clashes(&self, other: &Rod) -> bool {
+        self.axis == other.axis && !self.same(other) && self.apart(other) < (self.d + other.d) / 2.0
+    }
+}
+
+/// The rods for the part's holes from `inspect.holes`, one for holes as wide in one line, and how many
+/// holes get none: blind, slanted, stepped, under 2 mm, or in the way of another's rod.
 pub fn rods(reply: &Value) -> (Vec<Rod>, usize) {
-    let (mut out, mut left) = (Vec::new(), 0);
-    for h in reply["holes"].as_array().into_iter().flatten() {
-        let read = || {
+    let holes: Vec<Option<Rod>> = reply["holes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|h| {
             let (at, a, d) = (host::triple(&h["center"])?, host::triple(&h["axis"])?, h["diameter"].as_f64()?);
             let axis = (0..3).find(|&i| a[i].abs() > 0.99999)?;
             let plain = ["counterbore", "countersink"].iter().all(|k| h[k].is_null());
             (h["through"] == true && plain && d >= 2.0).then_some(Rod { axis, at, d })
-        };
-        match read() {
-            Some(r) if out.len() < MOST_RODS => out.push(r),
+        })
+        .collect();
+    let (mut out, mut left) = (Vec::<Rod>::new(), 0);
+    for h in &holes {
+        match h {
+            Some(r) if holes.iter().flatten().any(|x| r.clashes(x)) => left += 1,
+            Some(r) if out.iter().any(|x| r.same(x)) => {}
+            Some(r) if out.len() < MOST_RODS => out.push(*r),
             _ => left += 1,
         }
     }
@@ -395,6 +444,16 @@ fn cut(target: &str, tools: &[String]) -> Result<(), PluginError> {
     run("solid.combine", json!({"target": target, "tools": tools, "operation": "cut"})).map(|_| ())
 }
 
+/// Whether a piece meets the ridge round `line` on a base at `floor`: it comes down to the ridge's height, and
+/// is not all inside or all outside it.
+fn on_ridge(piece: &Box3, line: &Box3, side: Way, floor: f64) -> bool {
+    let across: Vec<usize> = (0..3).filter(|i| *i != side.axis).collect();
+    let half = GROOVE.0 / 2.0;
+    side.sign * (floor - side.end(piece)) < GROOVE.1
+        && across.iter().all(|&i| piece.1[i] > line.0[i] - half && piece.0[i] < line.1[i] + half)
+        && !across.iter().all(|&i| piece.0[i] > line.0[i] + half && piece.1[i] < line.1[i] - half)
+}
+
 /// A frame of ridge or groove round `line`: a box less a box, from `from` to `to` along the base's side.
 fn band(line: &Box3, side: Way, wide: f64, from: f64, to: f64) -> Result<String, PluginError> {
     let grown = |by: f64, more: f64| {
@@ -467,9 +526,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         o.bases.iter().map(|side| (*side, (0..2).filter(|&h| (side.end(&bx[h]) - side.end(&whole)).abs() < 0.05).collect())).collect();
     let lug = Lug::new(o.bolt.max(3.0));
     // A lug beside a level parting stops above the base's rim.
+    let deep = depth;
     let mut depth = depth;
     for (_, on) in feet.iter().filter(|f| f.0.axis == seam.axis) {
         on.iter().for_each(|&h| depth[h] -= o.rim + 1.0);
+    }
+    if o.bolt > 0.0 && let Some(h) = (0..2).find(|&h| depth[h] < lug.thick) {
+        let rim = (depth[h] < deep[h]).then_some(o.rim);
+        return Err(invalid("bolt", too_thin(&picked[halves[h]], deep[h], depth[h], rim, o.bolt)));
     }
     let views: Vec<[Mesh; 2]> = (0..3).map(|a| [0, 1].map(|h| meshes[h].local(Frame::new(a)))).collect();
     let sides: Vec<[Side; 2]> = (0..3).map(|a| [0, 1].map(|h| Side::new(&views[a][h], Frame::new(a)))).collect();
@@ -626,6 +690,8 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     step(0.6, "Making the base")?;
     let rubber = silicone.as_ref().map(|_| boxes[picked.len()]);
     let mut bases = Vec::new();
+    // What is cut from each piece past its lugs.
+    let mut drills: Vec<Vec<String>> = vec![Vec::new(); all.len()];
     let mut notes: Vec<String> = Vec::new();
     for (b, (side, on)) in feet.iter().enumerate() {
         let floor = side.end(&whole);
@@ -666,8 +732,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         let seal = if o.seal { rubber.as_ref().and_then(|r| ridge(&foot, r, *side)) } else { None };
         if let Some(line) = &seal {
             join(&body, &[band(line, *side, RIDGE.0, side.at(floor, 0.5), side.at(floor, -RIDGE.1))?])?;
-            for &h in on {
-                work[h].take.push(band(line, *side, GROOVE.0, side.at(floor, 1.0), side.at(floor, -GROOVE.1))?);
+            // The doors and inserts that come down to the base stand on the ridge as well.
+            for k in (0..picked.len()).filter(|&k| on_ridge(&boxes[k], line, *side, floor)) {
+                let groove = band(line, *side, GROOVE.0, side.at(floor, 1.0), side.at(floor, -GROOVE.1))?;
+                match halves.iter().position(|&h| h == k) {
+                    Some(h) => work[h].take.push(groove),
+                    None => drills[k].push(groove),
+                }
             }
         }
         if let Some(r) = &rubber {
@@ -691,7 +762,6 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         cut(&picked[halves[h]], &w.take)?;
     }
     let mut rod_reply = Vec::new();
-    let mut drills: Vec<Vec<String>> = vec![Vec::new(); all.len()];
     for r in &rod_list.0 {
         let (from, to) = (whole.0[r.axis] - 1.0, whole.1[r.axis] + 1.0);
         // Only the pieces it meets.
@@ -740,7 +810,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         notes.push("put a thin bead of plasticine or sealant in the groove before you bolt the base on".into());
     }
     if rod_list.1 > 0 {
-        notes.push(format!("{} of the part's holes got no rod: only plain round holes of 2 mm or more, straight through along X, Y or Z, at most {MOST_RODS}", rod_list.1));
+        notes.push(format!("{} of the part's holes got no rod: only plain round holes of 2 mm or more, straight through along X, Y or Z, clear of each other's rods, at most {MOST_RODS}", rod_list.1));
     }
     if crossed > 0 {
         notes.push(format!("{crossed} of the part's holes got no rod: it would come out across a pour hole, a vent or a door. Move that opening, or leave that hole to the mold"));
@@ -865,6 +935,46 @@ mod tests {
         ]}));
         assert_eq!(r, [Rod { axis: 1, at: [1.0, 2.0, 3.0], d: 6.0 }]);
         assert_eq!(left, 4);
+    }
+
+    #[test]
+    fn holes_in_one_line_take_one_rod() {
+        let hole = |at: [f64; 3], d: f64| json!({"center": at, "axis": [1.0, 0.0, 0.0], "diameter": d, "through": true});
+        // Both ears of a fork, and a hole elsewhere.
+        let (r, left) = rods(&json!({"holes": [hole([-25.0, 0.0, 45.0], 8.0), hole([25.0, 0.0, 45.0], 8.0), hole([25.0, 20.0, 45.0], 8.0)]}));
+        assert_eq!((r.len(), left), (2, 0));
+        // Ears of different widths: no one rod fills both. Nor one that is off the line by less than its width.
+        assert_eq!(rods(&json!({"holes": [hole([-25.0, 0.0, 45.0], 8.0), hole([25.0, 0.0, 45.0], 5.0)]})), (vec![], 2));
+        assert_eq!(rods(&json!({"holes": [hole([-25.0, 0.0, 45.0], 8.0), hole([25.0, 3.0, 45.0], 8.0)]})), (vec![], 2));
+        // Ten forks take eight rods, and the ones left out are counted.
+        let many: Vec<Value> = (0..10).flat_map(|k| [-25.0, 25.0].map(|x| hole([x, 20.0 * k as f64, 45.0], 8.0))).collect();
+        assert_eq!((rods(&json!({"holes": many})).0.len(), rods(&json!({"holes": many})).1), (8, 4));
+    }
+
+    #[test]
+    fn a_half_too_thin_for_its_lugs_is_told_what_does_fit() {
+        // 10 thick with a rim of 6: 3 left, where M4 takes 6.
+        let t = too_thin("Mold bottom", 10.0, 3.0, Some(6.0), 4.0);
+        assert!(t.contains("make the rim 3 mm high or lower") && t.contains("another side") && !t.contains("M3"), "{t}");
+        // 12 thick, 5 left: enough for M3.
+        let t = too_thin("Mold bottom", 12.0, 5.0, Some(6.0), 4.0);
+        assert!(t.contains("rim 5 mm") && t.contains("choose M3"), "{t}");
+        // No base there.
+        let t = too_thin("Mold bottom", 4.0, 4.0, None, 4.0);
+        assert!(!t.contains("rim") && !t.contains("another side") && t.contains("clamp"), "{t}");
+    }
+
+    #[test]
+    fn a_door_on_the_ridge_is_found() {
+        let line = ([-52.5, -42.5, 0.0], [52.5, 42.5, 80.0]);
+        let down = Way { axis: 2, sign: -1.0 };
+        let on = |lo: [f64; 3], hi: [f64; 3]| on_ridge(&(lo, hi), &line, down, 0.0);
+        assert!(on([20.0, 35.0, 0.0], [40.0, 50.0, 30.0]), "through the wall");
+        assert!(on([-60.0, -50.0, 0.0], [0.0, 50.0, 80.0]), "a half");
+        assert!(on([20.0, 35.0, 0.5], [40.0, 50.0, 30.0]), "just above the base");
+        assert!(!on([20.0, 35.0, 5.0], [40.0, 50.0, 30.0]), "higher up");
+        assert!(!on([-10.0, -10.0, 0.0], [10.0, 10.0, 30.0]), "inside the ridge");
+        assert!(!on([20.0, 45.0, 0.0], [40.0, 50.0, 30.0]), "outside it");
     }
 
     #[test]

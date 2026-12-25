@@ -1,0 +1,17 @@
+{
+  "entry": "bolts-base",
+  "design": "bolts-base-low-half.sc",
+  "params": {
+    "rim_height": 3
+  },
+  "expect": {
+    "reply": {
+      "result": {
+        "summary": "Added to the mold: 6 bolts across the parting, 1 base plate."
+      }
+    },
+    "model": {
+      "body_count": 3
+    }
+  }
+}
