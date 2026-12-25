@@ -860,7 +860,9 @@ To pour, turn the mold over so that the plate is down. The bolts stick out under
 Take the jacket off first, then lift the plug out. Use a release agent.
 
 Some parts are refused before anything is made: a part whose outside or hollow would hold a piece on
-(the message says where), and one with a hole through its side.
+(the message says where), one with a hole through its side, and one too shallow for the bolts through its
+joints (under about 25 mm deep with M6 bolts and 8 mm flanges): the message says which smaller bolt fits, or to
+clamp the joints.
 
 Finding the radius that parts the jacket from the plug is from
 [Mould Maker](https://github.com/Mechmoth/solidcraft-mould-maker) by Mot; see

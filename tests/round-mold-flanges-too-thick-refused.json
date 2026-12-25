@@ -1,0 +1,12 @@
+{
+  "entry": "round-mold",
+  "design": "round-pin.sc",
+  "params": {
+    "bolt": "none",
+    "flange_thickness": 60
+  },
+  "expect": {
+    "error": "invalid_input",
+    "message": "41 mm or thinner"
+  }
+}

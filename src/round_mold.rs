@@ -298,6 +298,18 @@ impl Sizes {
     fn washer(&self) -> f64 {
         1.25 * self.bolt
     }
+    /// How far along a joint its flanges go, from the open face to the ring.
+    fn joint(&self) -> f64 {
+        self.end - self.flange
+    }
+    /// The thickest flanges that still stand out of the jacket beside a joint.
+    fn thickest(&self) -> f64 {
+        (self.ro * self.ro - (self.r + 1.0) * (self.r + 1.0)).sqrt()
+    }
+    /// Whether a joint is long enough for a bolt with its washers.
+    fn takes_bolts(&self) -> bool {
+        self.joint() >= 2.0 * self.washer()
+    }
 }
 
 /// What the mold is cut into.
@@ -325,17 +337,17 @@ pub struct Holes {
     pub ring_dowels: Vec<Hole>,
 }
 
-/// Where the bolts and dowels go, or None when the ring has no room for its bolts.
+/// Where the bolts and dowels go, or None when the ring or the joints have no room for the bolts.
 pub fn holes(s: &Sizes, c: Cuts) -> Option<Holes> {
     let span = 360.0 / c.sectors as f64;
     let at = s.bolts_at();
     let mut h = Holes::default();
     let quarter = at * (span / 4.0).to_radians().sin();
-    if s.bolt > 0.0 && quarter < s.flange + s.washer() {
+    if s.bolt > 0.0 && (quarter < s.flange + s.washer() || !s.takes_bolts()) {
         return None;
     }
     // Along each joint: from the open face to the ring, at most 120 mm apart.
-    let reach = s.end - s.flange;
+    let reach = s.joint();
     let inset = s.washer() + 3.0;
     let rows: Vec<f64> = if reach >= 2.0 * inset + 2.0 * s.washer() {
         let n = ((reach - 2.0 * inset) / 120.0).ceil().max(1.0) as usize;
@@ -348,7 +360,8 @@ pub fn holes(s: &Sizes, c: Cuts) -> Option<Holes> {
     let joint_dowel = match (s.bolt > 0.0, &rows[..]) {
         (true, [a, b, ..]) => ((b - a) / 2.0 >= beside).then_some((a + b) / 2.0),
         (true, _) => None,
-        (false, _) => Some(reach / 2.0),
+        // With 2 mm of flange beside it at each end of the joint.
+        (false, _) => (reach >= s.dowel + 4.0).then_some(reach / 2.0),
     };
     // Off the middle when the plate has a joint there.
     let share = if c.plates > 1 { 0.375 } else { 0.5 };
@@ -615,6 +628,23 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         bolt: clearance(o.bolt),
         dowel: if o.dowel > 0.0 { o.dowel + 0.2 } else { 0.0 },
     };
+    if sizes.flange > sizes.thickest() {
+        return Err(invalid("flange_thickness", format!("flanges that thick would not stand out of the jacket: make them {} mm or thinner", sizes.thickest().floor())));
+    }
+    if o.bolt > 0.0 && !sizes.takes_bolts() {
+        // The biggest bolt that would do.
+        let smaller = [5.0, 4.0].into_iter().find(|&b| b < o.bolt && Sizes { bolt: clearance(b), ..sizes }.takes_bolts());
+        return Err(invalid(
+            "bolt",
+            format!(
+                "the jacket's joints are only {} mm long here, from the open face to the ring, and an M{} bolt with its washers takes {} mm: choose {}, or thinner flanges",
+                round(sizes.joint()),
+                o.bolt,
+                round(2.0 * sizes.washer()),
+                smaller.map_or("none and clamp the joints".to_string(), |b| format!("M{b}, none (clamp the joints)"))
+            ),
+        ));
+    }
     let room = Room { x: o.printer[0] - 2.0 * o.edge, y: o.printer[1] - 2.0 * o.edge, z: o.printer[2] };
     let cuts = choose(&sizes, &faces, &bands, o.first, room, o.sectors).map_err(|why| match why {
         Refusal::Held(h) => PluginError::Unsupported(format!(
@@ -751,7 +781,7 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
         notes.push("the bolts stick out under the plate: stand the mold on blocks".into());
     }
     if o.dowel > 0.0 && drilled.joint_dowels.is_empty() {
-        notes.push("the jacket's joints have no room for a dowel beside the bolts: line them up by the part before you tighten".into());
+        notes.push("the jacket's joints have no room for a dowel: line them up by the part before you tighten".into());
     }
     if o.dowel > 0.0 && drilled.ring_dowels.is_empty() {
         notes.push("the ring has no room for dowels beside the bolts: line the plate up before you tighten".into());
@@ -965,6 +995,30 @@ mod tests {
     #[test]
     fn a_small_ring_has_no_room_for_many_bolts() {
         assert!(holes(&sizes(20.0, 60.0), Cuts { sectors: 16, plates: 1 }).is_none());
+    }
+
+    #[test]
+    fn a_shallow_joint_takes_only_what_has_room_in_it() {
+        // Dishes 14 and 20 high: joints of 5.5 and 11.5, where an M6 with its washers takes 16.5.
+        let c = Cuts { sectors: 2, plates: 1 };
+        for height in [14.0, 20.0] {
+            assert!(!sizes(50.0, height).takes_bolts());
+            assert!(holes(&sizes(50.0, height), c).is_none());
+        }
+        // Just long enough: one row, a washer clear of both ends.
+        let h = holes(&sizes(50.0, 25.0), c).unwrap();
+        assert!(h.joint_bolts.len() == 2 && h.joint_bolts[0].w == 8.25, "{h:?}");
+        // With no bolts, a dowel of 6.2 takes 10.2.
+        let none = |height: f64| holes(&Sizes { bolt: 0.0, ..sizes(50.0, height) }, c).unwrap().joint_dowels.len();
+        assert_eq!((none(14.0), none(20.0)), (0, 2));
+    }
+
+    #[test]
+    fn flanges_too_thick_to_stand_out_are_known() {
+        // A pin 20 across: the jacket is 22 out and its flanges 47.
+        let s = sizes(10.0, 70.0);
+        assert!(s.thickest() > 40.0 && s.thickest() < 42.0, "{}", s.thickest());
+        assert!(s.flange < s.thickest());
     }
 
     #[test]
