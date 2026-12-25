@@ -1014,7 +1014,7 @@ with the settings and the numbers to expect.
 
 ## Build and test
 
-See [AGENTS.md](AGENTS.md).
+See [AGENTS.md](AGENTS.md). Before you add to a tool, see [what the tools can share](docs/reusable-features.md).
 
 ## Licence
 

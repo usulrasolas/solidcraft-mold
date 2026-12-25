@@ -105,8 +105,8 @@ No host calls, unit tested natively:
   `inspect.interference`). `tools/layer_check.py` measures the silicone mold's layer
   the same way: run it when you change how the layer is made.
 
-Before writing bolts, bases, seals, rod holes, a printer check or sectors for a tool, see
-`docs/reusable-features.md`: what there is, which tools could use it, and what to make public.
+Before adding a feature or a helper to any tool, see `docs/reusable-features.md`: what every tool has that
+the others could use, the shared code to start from, and which version to use where there are two.
 
 Ribbon icons: `assets/icons/*.svg`, drawn by `tools/make_icons.py` in the app's icon subset and
 colour roles (`plugin check` warns about anything outside it). Each ribbon slot has its own `label`.
