@@ -40,6 +40,10 @@ No host calls, unit tested natively:
 - `src/printbed.rs` (`lay`): whether a piece fits a 3D printer as modeled, turned on the bed or on
   its side, by the hull of its triangles (`make` measures the pieces for the `print-check` entry, which
   only reads: such an entry can't call `occurrence.properties`, so it uses `host::placement_in`).
+- `src/round_mold.rs` (`profile`, `bands`, `Faces`, `choose`, `holes`): the round mold's parting inside the
+  part's wall, what holds a piece on, the fewest pieces that fit the printer, and the bolt places (`make`
+  builds it; `docs/round-mold-plan.md` says why that way). `calls` counts a run's host calls: keep it in
+  step. `tools/round_mold_check.py` takes kept molds apart and measures what the pieces run into.
 - `src/two_blocks.rs` (`plan`): two plain blocks for a hand press, laid out with the feed in the
   parting, and their sizes to saw and drill (`cut` cuts them, `refuse_undercuts` checks the part).
 - `src/holder.rs` (`plan`, `screws`): the holder's plates, pockets, guide pins, pry slots and

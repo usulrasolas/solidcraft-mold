@@ -26,6 +26,8 @@ sand core), beside **Check the part first**; the Plugins tab and the Plugins men
 - **Shell mold**: a thin two-part shell for cold rotocasting hollow parts, with how much resin to
   pour in.
 - **Check the part first**: whether the part can be molded at all, with the free Moldability plugin.
+- **Round mold**: a printed, bolted mold for a round part poured through one open face (a concrete
+  bowl or planter): a jacket in sectors and a plate with the plug, each piece sized to your printer.
 - **Print check**: whether the finished pieces fit your 3D printer, and how to lay each one.
 
 ![The two halves of a casting mold laid out for printing](docs/halves.png)
@@ -838,6 +840,32 @@ to forget them.
 
 What could follow it: [the plan](docs/mold-base-plan.md).
 
+## Round mold
+
+For parts that are round about one axis and poured through one open face: bowls, planters and rings in
+concrete or plaster. **Round Mold** (the `round-mold` entry, under **Plastic & resin molds**) makes:
+
+- a **jacket** round the outside, in 2 to 16 sectors that pull off sideways, with flanges to bolt
+  them together;
+- a **plate** on the far side with the plug that fills the hollow. When it is too big for the printer it
+  is split halfway between the jacket's joints, so each jacket sector is bolted to the plate pieces on
+  both sides of a split.
+
+Pick the part and its **Pour side**: the flat face you pour into, which for a bowl is its foot. Give
+your printer's size, and the tool takes the fewest pieces that fit it and come off the part (or set
+**Jacket sectors** yourself, an even number). Bolt and dowel holes go through every joint; the reply says how
+many bolts, how long, and how much the mold holds.
+
+To pour, turn the mold over so that the plate is down. The bolts stick out under it: stand it on blocks.
+Take the jacket off first, then lift the plug out. Use a release agent.
+
+Some parts are refused before anything is made: a part whose outside or hollow would hold a piece on
+(the message says where), and one with a hole through its side.
+
+Finding the radius that parts the jacket from the plug is from
+[Mould Maker](https://github.com/Mechmoth/solidcraft-mould-maker) by Mot; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## Print check
 
 A check, not a mold: **Print Check** (the `print-check` entry, under **Plastic & resin molds**) says whether the
@@ -874,8 +902,8 @@ From an agent or a script, the entries are `solidcraft-mold.casting-mold`,
 `solidcraft-mold.injection-mold`, `solidcraft-mold.silicone-box`,
 `solidcraft-mold.modular-box`, `solidcraft-mold.silicone-mold`, `solidcraft-mold.mold-ports`,
 `solidcraft-mold.sand-frames`, `solidcraft-mold.sand-core`, `solidcraft-mold.shell-mold`,
-`solidcraft-mold.mold-base`, `solidcraft-mold.print-check` and `solidcraft-mold.check-part`; their
-fields are in `plugin.json`.
+`solidcraft-mold.mold-base`, `solidcraft-mold.round-mold`, `solidcraft-mold.print-check` and
+`solidcraft-mold.check-part`; their fields are in `plugin.json`.
 
 **Your first mold?** [What we wish we had known](docs/first-mold.md): short tips from real tries with silicone,
 sand casting and small injection molds. [Example parts](docs/examples.md): one for each kind of mold,
@@ -916,6 +944,10 @@ with the settings and the numbers to expect.
   going in the wrong way.
 - The sand core adds no shrink allowance: scale the part first if the metal needs one. It makes no
   sprue, gates or risers, and does not check the core's strength.
+- The round mold is cut from one round block, so a part that flares out gets a thick jacket at its narrow
+  end. It adds no draft or shrink allowance, doesn't check that the wall holds the weight of the pour, and
+  has no core pins for side holes. The plate isn't cut into rings, so a very big one can still be too
+  big for the printer. Undercuts that lean less than about 2° (more on coarse curves) are let by.
 - Print check looks at the size only, not at overhangs or how the slicer places supports, and takes
   the bed as a rectangle. It doesn't try leaning a piece on an edge. A piece with more than 16,384
   faces is checked by its outer box, so turning it aslant is not tried; the reply says so.

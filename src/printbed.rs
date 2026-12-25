@@ -148,6 +148,34 @@ fn turned(outline: &[(f64, f64)], deg: f64) -> (f64, f64) {
     (x.1 - x.0, y.1 - y.0)
 }
 
+/// How to turn an outline on the bed so a piece `tall` over it fits, degrees, or how far over the
+/// printer it is, mm, turned the best way. The outline is a hull ([`hull`]), and a curved edge can stand
+/// off it by `sag`.
+fn stand(outline: &[(f64, f64)], sag: f64, tall: f64, room: Room) -> Result<f64, f64> {
+    // Ranked by the bed alone: the height is the same whichever way it is turned.
+    let bed = |deg: f64| {
+        let (w, d) = turned(outline, deg);
+        (w + 2.0 * sag - room.x).max(d + 2.0 * sag - room.y)
+    };
+    let roomiest = |degrees: &mut dyn Iterator<Item = f64>| {
+        degrees.map(|d| (bed(d), d)).min_by(|a, b| a.0.total_cmp(&b.0)).map_or((f64::INFINITY, 0.0), |(o, d)| (o.max(tall - room.z), d))
+    };
+    // Whole degrees, which are easy to type into a slicer.
+    let (o, turn) = roomiest(&mut (0..180).map(f64::from));
+    if o <= EPS {
+        return Ok(turn);
+    }
+    // A tight fit can lie between two of them.
+    let (o, turn) = roomiest(&mut (-9..10).map(|k| turn + f64::from(k) / 10.0));
+    if o <= EPS { Ok(turn) } else { Err(o) }
+}
+
+/// How far a piece that has to print as modeled is over the printer, mm (0 when it fits), from points
+/// across the bed whose hull is its outline.
+pub fn over_upright(points: Vec<(f64, f64)>, tall: f64, room: Room) -> f64 {
+    stand(&hull(points), 0.0, tall, room).err().unwrap_or(0.0)
+}
+
 /// How the piece fits with the fewest changes: as modeled, turned on the bed, then on its side,
 /// straight before aslant. Or how far over the printer it is, mm, laid the best way tried.
 ///
@@ -166,25 +194,10 @@ pub fn lay(piece: &Piece, room: Room) -> Result<Lie, f64> {
         }
         let Some(mesh) = piece.mesh else { continue };
         let outline = hull(mesh.points.iter().map(|p| (p[i], p[j])).collect());
-        // Ranked by the bed alone: the height is the same whichever way it is turned.
-        let bed = |deg: f64| {
-            let (w, d) = turned(&outline, deg);
-            (w + 2.0 * piece.sag - room.x).max(d + 2.0 * piece.sag - room.y)
-        };
-        let roomiest = |degrees: &mut dyn Iterator<Item = f64>| {
-            degrees.map(|d| (bed(d), d)).min_by(|a, b| a.0.total_cmp(&b.0)).map_or((f64::INFINITY, 0.0), |(o, d)| (o.max(tall - room.z), d))
-        };
-        // Whole degrees, which are easy to type into a slicer.
-        let (o, turn) = roomiest(&mut (1..180).map(f64::from));
-        if o <= EPS {
-            return Ok(Lie { down, turn });
+        match stand(&outline, piece.sag, tall, room) {
+            Ok(turn) => return Ok(Lie { down, turn }),
+            Err(o) => least = least.min(o),
         }
-        // A tight fit can lie between two of them.
-        let (o, turn) = roomiest(&mut (-9..10).map(|k| turn + f64::from(k) / 10.0));
-        if o <= EPS {
-            return Ok(Lie { down, turn });
-        }
-        least = least.min(o);
     }
     Err(least)
 }
