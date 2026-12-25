@@ -4,7 +4,7 @@ MoldCraft has one tool for each kind of mold, and most of them solve something t
 lists every feature that isn't tied to one kind of mold: what it does, which tools have it, where else it would
 help, and the code to reuse. Read it before you add something to a tool.
 
-It covers the thirteen tools on the Mold tab, and three that aren't released: **Print Check**, **Round Mold** and
+It covers the fifteen tools in 0.22.1, and three that aren't released: **Print Check**, **Round Mold** and
 **Bolts & Base**, which came out of the [Mould Maker](https://github.com/Mechmoth/solidcraft-mould-maker) work.
 
 - [Which tool has what](#which-tool-has-what)
@@ -36,8 +36,8 @@ From each tool's dialog and code. **Yes**: it has it. **-**: it doesn't, and mig
 | Shell Mold | Yes | Yes | - | Yes | Yes | - | Yes | Resin |
 | Round Mold | Dowels | Yes | - | Yes, per piece | | More pieces | - | Pour volume |
 
-Pour & Vents, Color Amounts, Print Check and Bolts & Base work on a mold or part that is already there, so they aren't in
-this table.
+Check the Part, Pour & Vents, Color Amounts, Print Check and Bolts & Base work on a mold or part that is already there, and Mold Base
+makes plates without a part, so they aren't in this table.
 
 ## The features, by job
 
@@ -45,10 +45,11 @@ this table.
 
 | Feature | Has it | Could use it | Code |
 |---|---|---|---|
-| **A mesh as the part** (STL, OBJ, 3MF), made into a solid, with clear refusals | Casting Mold | Every tool that cuts a cavity: the others say to run Convert Mesh first | `mesh_part::find`, `solid_copy`, `report` |
+| **A mesh as the part** (STL, OBJ, 3MF), made into a solid, with clear refusals | Casting Mold, Silicone Mold | Every other tool that cuts a cavity: they say to run Convert Mesh first | `mesh_part::find`, `solid_copy`, `report` |
 | **Several parts in one mold** | Casting Mold (any number), Injection Mold (up to 4) | Silicone Box, Shell Mold | `casting::prepare`, `slots::Slot` |
 | **A part inside a turned or moved component** | All that read the mesh | | `host::part_mesh` |
 | **Find a round hole** from its wall, and check it is straight and open | Sand Core. Bolts & Base finds all plain holes for rods | A core pin in Casting Mold, an ejector sleeve or core pin in Injection Mold | `sandcore::find_hole`, `check_ends`; `bolts_base::rods` |
+| **Ask Moldability about the part first**, and tell its findings in the notes | Check the Part; Casting, Injection, Silicone and Shell Mold | Blow Mold, Vacuum Form, Silicone Box, Round Mold | `check::Check`, with `check::seen_flat` for a flat parting |
 | **Tell a hollow part from an open one** | Shell Mold | Blow Mold (it needs the neck open), Color Amounts (a closed hollow) | `shell::open_share`, `surfaces` |
 | **Outline of a picked face**, flat or curved | Silicone Mold | Injection Mold (text or a logo as the changeable core's region) | `silicone_mold::face_outline`, `curved_patch` |
 
@@ -67,6 +68,7 @@ this table.
 | Feature | Has it | Could use it | Code |
 |---|---|---|---|
 | **Say where a half locks**, and on which side | Casting, Injection, Shell, Silicone Mold | Blow Mold: a handle or a deep panel can lock | `features::undercut_report`, `parting::undercut` |
+| **A close look at one undercut**, 0.05 mm fine, against the mold's own parting | Casting, Injection, Silicone and Shell Mold, for Moldability's findings | Any undercut report: the usual grid can miss a small hook | `look::look` |
 | **Group the locked places** into blocks to free | Injection Mold, Silicone Mold | Casting Mold, Shell Mold | `layout::trapped`, `one_opening_each` |
 | **A piece that slides out sideways** | Injection Mold (slides with angle pins), Silicone Mold (doors by hand) | **Casting Mold** and **Shell Mold**: doors, as they open by hand | `silicone_mold::door_regions`, `cut_piece_with`; `layout::clear`, `through_a_wall` |
 | **A piece that comes out inward** | Injection Mold (lifters), Silicone Mold (loose inserts) | Casting Mold: a loose insert | `silicone_mold::cut_piece` |
@@ -99,6 +101,8 @@ this table.
 | **Which pocket has no hole** to fill it | Silicone Mold | **Casting Mold**, for a part that cuts its cavity in two | `ring::RegionMap` |
 | **Holes that would meet** | Silicone Mold | Pour & Vents, Casting Mold | `silicone_mold::holes_that_meet` |
 | **Cooling lines** clear of pins and screws | Injection Mold, Blow Mold | Vacuum Form in metal | in `injection`, `blow` |
+| **A channel that follows the part** at a set distance, for printed pieces | Injection Mold (conformal cooling) | Blow Mold, Vacuum Form in printed metal | `conformal::rows`, `path` |
+| **Fan and tunnel gates** | Injection Mold | | `gates::fan`, `tunnel` |
 
 ### Growing and shaping
 
@@ -106,6 +110,7 @@ this table.
 |---|---|---|---|
 | **Shrink allowance** about the part's middle | Casting, Injection, Blow, Vacuum Form | Shell Mold, Sand Core, Silicone Box and Silicone Mold (the casting shrinks) | `casting::shrink`, `prepare` |
 | **Grow a part evenly**, with a second way when SolidCraft refuses | Silicone Mold | **Shell Mold**, which stops with a raw error on such parts | `silicone_mold::grown_by_outline`, `outline::layer_slabs` |
+| **Know what the round offset refuses** before asking for it | Silicone Mold | **Shell Mold**, for the parts that end it with a raw error | `offset_guard::refused`, `least_layer` |
 | **The part's shadow, grown** | Silicone Box, Silicone Mold, Support Shell | Casting Mold: a block that follows the part saves plastic | `outline::prism_box`, `prism` |
 | **A hollow-free copy** of a part | Shell Mold | Silicone Box, Vacuum Form | `shell::solid_of` |
 | **Flat areas less a clearance** | Silicone Mold | Ejector pins, key and lug places | `keepout::above`, `mask` |
@@ -120,6 +125,8 @@ this table.
 | **Boards you can buy**, with a cut list | Sand Frames | Silicone Box from board or sheet | `flask::layout`, `board` |
 | **A kit you own**, the fewest pieces | Modular Box | | `modular::layout` |
 | **Blocks to saw and holes to drill**, from one corner | Injection's two blocks | Blow Mold and Casting Mold cut in metal | `two_blocks::plan` |
+| **Sizes from your own table**, pasted once and kept | Mold Base | Injection Mold (its plates, press and holder), Bolts & Base (your bolts) | `mold_table::Table`, `host::setting`, `keep_setting` |
+| **Sizes that stay parameters** after the run, with checks that fail by name | Mold Base | Round Mold, Sand Frames: the plain shapes, not what is cut from a part | `mold_base::make`, `checks` |
 
 ### What to buy, mix and check
 
@@ -133,7 +140,8 @@ this table.
 | **How much silicone the corners waste** | Modular Box | **Silicone Box**: say when Projected prism or fillers pay | `modular::corner_ml` |
 | **Bolt list with lengths** | Bolts & Base, Round Mold | All tools with bolts | `round_mold::bolt_length` |
 | **How much of the part has too little draft** | Injection, Shell, Vacuum Form | **Casting Mold** only colors it, though the README says it tells you how much | `features::draft_report` |
-| **Webbing places** | Vacuum Form | | `vacuum::webbing` |
+| **Webbing places**, and posts that prevent it | Vacuum Form | | `vacuum::webbing`, `breakers` |
+| **Which threads need an unscrewing core** | Injection Mold | **Casting Mold**, Shell Mold: a thread across the opening locks there too | `threads::judge`, `note` |
 | **Laid out to print** | Casting, Injection, Shell, Silicone Mold | Blow Mold, Support Shell's halves, Round Mold | `features::lay_out`, `lay_out_bodies` |
 
 ### Keeping a run safe
@@ -153,6 +161,7 @@ The most useful one or two of each. The tables above have the rest.
 |---|---|---|
 | Casting Mold | A mesh as the part; the sealed-cavity check | The amount to mix, then doors for undercuts |
 | Injection Mold | Slides, the changeable core, the press check | Vent grooves in the parting |
+| Mold Base | A table of your own sizes, parameters that stay | Lugs or straps to lift the plates |
 | Silicone Box | A box that follows the part's shadow | Keys and bolts for the split box |
 | Modular Box | How much silicone the corners waste | A base, as it has no bottom |
 | Silicone Mold | Doors, stacked outlines, which pocket has no hole | Bolts across the halves |
@@ -160,6 +169,7 @@ The most useful one or two of each. The tables above have the rest.
 | Blow Mold | Vent grooves, cooling along the part | The undercut check |
 | Vacuum Form | Low-place vents, the bed check, webbing | Hollow-free copies |
 | Sand Frames | Reading back what it made, the cut list | A bottom board |
+| Check the Part | Moldability's findings in plain words | The part in a moved component, which it refuses |
 | Sand Core | Reading a round hole, limits that name a size that works | Shrink allowance |
 | Shell Mold | The resin for an even wall | The second way to grow a part, then a fill hole |
 | Color Amounts | Amounts for several pieces, with extra and sources | A closed hollow in the part |
@@ -304,6 +314,9 @@ Start here before you write a helper. These are in use, and #98 lists every othe
 | Which body was picked, its box and volume, its triangles | `parts`, `solid_box`, `part_mesh` | `host.rs` |
 | Making, cutting, copying, naming and coloring bodies | `block`, `cut`, `copy`, `rename`, `colour`, `reveal` | `host.rs` |
 | Reading a dialog's fields | `num`, `flag`, `positive`, `frame`, `flat_parting`, `shrink`, `keys` | `casting.rs` for now; #98 moves them |
+| Filling a list or hiding fields as the dialog changes | `update_fields`, for an entry with `dialog_hook` | `lib.rs` |
+| Keeping a setting on the computer | `setting`, `keep_setting` | `host.rs` |
+| Unit tests that need SolidCraft's answers | `stand_in` | `host.rs` |
 | Coordinates of a mold | `Frame` (opens along an axis), `Direction` (one of six sides), `Frame3` (any three axes) | `plan.rs`, `ports.rs`, `pourbox.rs` |
 | Where to part, pour, vent, key and bolt; is the wall thick enough | `parting_height`, `spout_column`, `vent_columns`, `key_positions`, `bolt_positions`, `check_wall` | `plan.rs` |
 | What material lies along a line through the part | `Columns`, `Survey` | `mesh.rs`, `survey.rs` |
@@ -313,11 +326,12 @@ Start here before you write a helper. These are in use, and #98 lists every othe
 | A part's outline, grown | `slabs`, `layer_slabs`, `prism`, `prism_box` | `outline.rs` |
 | Places where a half locks, and ways out | `trapped`, `clear`, `through_a_wall` | `layout.rs` |
 | A mesh made solid | `find`, `solid_copy` | `mesh_part.rs` |
+| How many faces and triangles a part has, and how coarse its mesh is | `Detail`, `details`, `mesh_tolerance` | `host.rs` |
 
 ### Where two versions exist, use this one
 
 Each was tested against the others on 2026-12-25: the same inputs, then every case in `tests/` with the others taken out.
-All 639 cases still pass and make the same molds. The figures are in #98.
+All 639 cases that `main` had then (0.17.0) still pass and make the same molds. The figures are in #98.
 
 | Job | Use | Instead of the ones in |
 |---|---|---|
@@ -392,7 +406,7 @@ In order of use for the work:
 8. **A rod for the Round Mold's drain hole.**
 
 Related issues: #98 (one tested version of each shared method), #8 (one guided tool, whose job sheet wants the bolt, rod and print lists), #20 (splitting
-`silicone_mold.rs`: put shared code in files of its own), #92 (keep test designs readable by 0.68.0).
+`silicone_mold.rs`, begun in 0.22.0 with `silicone_mold/choices.rs` and `options.rs`: put shared code in files of its own), #92 (keep test designs readable by 0.68.0).
 
 ## Keeping this page true
 
