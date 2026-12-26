@@ -99,7 +99,7 @@ pub fn placing_calls() -> usize {
 }
 
 /// Counts reading or writing the plugin's own settings.
-fn count_setting() {
+pub fn count_setting() {
     SETTINGS.with(|c| c.set(c.get() + 1));
 }
 
