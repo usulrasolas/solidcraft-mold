@@ -4702,6 +4702,35 @@
         ]
       }
     ],
+    "ribbon_groups": [
+      {
+        "label": "Plastic & resin molds",
+        "icon": "assets/icons/injection-mold.svg",
+        "entries": [
+          "injection-mold",
+          "mold-base",
+          "blow-mold",
+          "vacuum-form",
+          "-",
+          "casting-mold",
+          "silicone-mold",
+          "silicone-box",
+          "modular-box",
+          "mold-ports",
+          "support-shell",
+          "shell-mold",
+          "color-amounts"
+        ]
+      },
+      {
+        "label": "Metal casting",
+        "icon": "assets/icons/sand-frames.svg",
+        "entries": [
+          "sand-frames",
+          "sand-core"
+        ]
+      }
+    ],
     "limits": {
       "fuel": 20000000000,
       "memory_mib": 64,
