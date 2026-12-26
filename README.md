@@ -856,7 +856,8 @@ For a finished mold in two halves, from **Silicone Mold** or **Casting Mold**. *
   and in any door or insert that comes down to the base: put a thin bead of plasticine or sealant in it. Take both ends for a mold you turn over: one to pour the
   silicone on, one to cast on.
 - **Holes for rods**, when you pick the part: one in line with each plain round hole straight through it,
-  through the mold, the silicone and the base. Holes as wide in one line share a rod. A rod holds the part in place while the silicone cures, and
+  through the mold, the silicone and the base. Holes as wide in one line share a rod. Holes whose rods would run into each other
+  get none, and the reply says so. A rod holds the part in place while the silicone cures, and
   forms the hole in the casting.
 
 Leave **Mold pieces** empty to take `Mold top` and `Mold bottom` with their doors and inserts, and

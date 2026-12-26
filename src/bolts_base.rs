@@ -277,9 +277,16 @@ impl Rod {
     fn same(&self, other: &Rod) -> bool {
         self.axis == other.axis && self.apart(other) < 0.05 && (self.d - other.d).abs() < 0.05
     }
-    /// Whether the rods would run into each other: they go through the whole mold.
+    /// Whether the rods would run into each other: they go through the whole mold, so rods along different
+    /// axes always pass, and only how far apart they pass counts.
     fn clashes(&self, other: &Rod) -> bool {
-        self.axis == other.axis && !self.same(other) && self.apart(other) < (self.d + other.d) / 2.0
+        let apart = if self.axis == other.axis {
+            self.apart(other)
+        } else {
+            let i = 3 - self.axis - other.axis;
+            (self.at[i] - other.at[i]).abs()
+        };
+        !self.same(other) && apart < (self.d + other.d) / 2.0 + 0.3
     }
 }
 
@@ -483,11 +490,14 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     let have = host::names()?;
     let named = |n: &str| have.iter().any(|h| h == n);
     // Left empty, the pieces go by the names the molds give them.
-    let picked = if o.bodies.is_empty() {
+    let mut picked: Vec<String> = if o.bodies.is_empty() {
         have.iter().filter(|n| *n == "Mold top" || *n == "Mold bottom" || n.starts_with("Door ") || n.starts_with("Insert ")).cloned().collect()
     } else {
         o.bodies.clone()
     };
+    // Picked twice, or the silicone among the pieces too.
+    let mut seen = std::collections::HashSet::new();
+    picked.retain(|n| !o.silicone.contains(n) && seen.insert(n.clone()));
     let silicone = o.silicone.first().cloned().or_else(|| (o.bodies.is_empty() && named("Silicone")).then(|| "Silicone".to_string()));
     if picked.len() < 2 {
         return Err(invalid("bodies", "pick the mold's two halves (and its doors and inserts)"));
@@ -778,6 +788,13 @@ pub fn make(o: &Options) -> Result<Value, PluginError> {
     for (name, list) in all.iter().zip(&drills) {
         cut(name, list)?;
     }
+    // A door or insert that is all inside a rod's hole goes with it.
+    if !rod_list.0.is_empty() && picked.len() > 2 {
+        let left = host::names()?;
+        for gone in picked.iter().filter(|n| !left.contains(n)) {
+            notes.push(format!("`{gone}` is gone: a rod takes its whole place, so you don't need that piece"));
+        }
+    }
 
     step(0.9, "Checking the pieces")?;
     let bases: Vec<(String, bool, Way)> = bases
@@ -949,6 +966,16 @@ mod tests {
         // Ten forks take eight rods, and the ones left out are counted.
         let many: Vec<Value> = (0..10).flat_map(|k| [-25.0, 25.0].map(|x| hole([x, 20.0 * k as f64, 45.0], 8.0))).collect();
         assert_eq!((rods(&json!({"holes": many})).0.len(), rods(&json!({"holes": many})).1), (8, 4));
+    }
+
+    #[test]
+    fn rods_that_would_cross_are_left_out() {
+        let hole = |axis: [f64; 3], at: [f64; 3]| json!({"center": at, "axis": axis, "diameter": 8.0, "through": true});
+        let (x, y) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let kept = |z: f64| rods(&json!({"holes": [hole(x, [20.0, 20.0, 45.0]), hole(y, [5.0, 20.0, z])]}));
+        assert_eq!((kept(45.0), kept(39.0)), ((vec![], 2), (vec![], 2)));
+        // Clear above each other.
+        assert_eq!((kept(36.0).0.len(), kept(36.0).1), (2, 0));
     }
 
     #[test]
